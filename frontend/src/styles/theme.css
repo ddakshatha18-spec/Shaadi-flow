@@ -1,0 +1,60 @@
+/* ============================================
+   ShaadiFlow Design Tokens
+   Luxury Indian Wedding Seating SaaS
+   ============================================ */
+
+:root {
+  /* Core brand palette */
+  --burgundy: #781D3B;
+  --burgundy-hover: #631630;
+  --burgundy-soft: #912B4C;
+  --plum: #260D16;
+  --plum-light: #351420;
+  --plum-border: #3F1C28;
+  --ivory: #FBF3E5;
+  --ivory-deep: #F3E8D3;
+  --ivory-warm: #EFE3CC;
+  --orange: #FF9015;
+  --orange-hover: #EA7E05;
+  --gold: #D6A33D;
+  --gold-deep: #B98114;
+  --white: #FFFFFF;
+  --text: #221419;
+  --text-muted: #76666A;
+  --text-subtle: #9A8B8E;
+
+  /* Semantic tones */
+  --border: #EAE0CF;
+  --border-strong: #DCCCB2;
+  --success: #256B45;
+  --success-bg: #EBF5EF;
+  --warning: #B5620A;
+  --warning-bg: #FDF2E3;
+  --danger: #A62626;
+  --danger-bg: #FCECEB;
+  --info: #4D3F6B;
+  --info-bg: #F2EFF8;
+
+  /* Typography */
+  --font-serif: 'Playfair Display', Georgia, 'Times New Roman', serif;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+
+  /* Radii */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-xl: 22px;
+  --radius-pill: 9999px;
+
+  /* Shadows */
+  --shadow-card: 0 1px 2px rgba(38, 13, 22, 0.04), 0 4px 16px rgba(38, 13, 22, 0.03);
+  --shadow-elevated: 0 10px 30px rgba(38, 13, 22, 0.10);
+  --shadow-focus: 0 0 0 3px rgba(120, 29, 59, 0.18);
+
+  /* Layout */
+  --sidebar-width: 248px;
+  --topbar-height: 64px;
+
+  /* Transitions */
+  --transition: 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
