@@ -1,13 +1,17 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { useAuth } from 'react-oidc-context';
 import type {
   ActivityItem,
   AuthUser,
   BackendSeatingStats,
   FamilyTodo,
   Guest,
+  LateRsvpMemberDraft,
+  OptimizerChange,
   OptimizerResult,
   RsvpStatus,
   SeatingAssignment,
+  SeatingSnapshot,
   TeamMember,
   UserRole,
   Venue,
@@ -28,13 +32,38 @@ import {
   patchGuest as apiPatchGuest,
   updateGuestRsvp as apiUpdateRsvp,
 } from '../api/guestsApi';
-import { checkBackendHealth, fetchSeatingAssignments, fetchSeatingStats } from '../api/seatingApi';
+import {
+  checkBackendHealth,
+  fetchSeatingAssignments,
+  fetchSeatingStats,
+  formatTableId,
+  runBackendOptimize,
+  submitBackendLateRsvp,
+} from '../api/seatingApi';
+import { mockAddLateRsvpGuest, mockAutoArrangeSeating } from '../services/mockOptimizerService';
 import { authService } from '../services/authService';
+import {
+  buildCognitoLogoutUrl,
+  clearOidcSelection,
+  consumePendingOidcSelection,
+  getActiveOidcSelection,
+} from '../config/cognito';
 
 export interface ToastItem {
   id: string;
   message: string;
   kind: 'info' | 'error';
+  actionLabel?: string;
+  onAction?: () => void;
+}
+
+export interface LateRsvpBatchSummary {
+  familyName: string;
+  addedGuests: Array<{ name: string; tableId: string | null; seatNumber: number | null }>;
+  changes: OptimizerChange[];
+  diagnostics: string[];
+  status: OptimizerResult['status'];
+  movedTableIds: string[];
 }
 
 interface AppContextValue {
@@ -58,7 +87,19 @@ interface AppContextValue {
   dataSource: 'backend' | 'mock';
   backendStats: BackendSeatingStats | null;
   optimizerResult: OptimizerResult | null;
+  optimizing: boolean;
+  movedTableIds: string[];
+  canUndoPlan: boolean;
   refreshFromBackend: () => Promise<void>;
+  runOptimization: (venue: Venue, forceReoptimize?: boolean) => Promise<OptimizerResult | null>;
+  submitLateRsvpBatch: (
+    familyName: string,
+    members: LateRsvpMemberDraft[],
+    venue: Venue,
+    onProgress?: (current: number, total: number, memberName: string) => void
+  ) => Promise<LateRsvpBatchSummary | null>;
+  undoLastPlanChange: () => void;
+  clearMovedTables: () => void;
 
   // Core entities
   weddings: Wedding[];
@@ -73,6 +114,7 @@ interface AppContextValue {
   addWedding: (wedding: Omit<Wedding, 'id' | 'code' | 'daysUntil'>) => Wedding;
   addVenue: (venue: Venue) => void;
   updateGuestRsvp: (guestId: number, status: RsvpStatus) => Promise<void>;
+  bulkConfirmGuests: (guestIds: number[]) => Promise<void>;
   checkInGuest: (guestId: number, checkedIn?: boolean) => Promise<void>;
   updateGuestNotes: (guestId: number, notes: string) => Promise<void>;
   assignGuestTable: (guestId: number, tableId: number | null, seatNumber: number | null) => Promise<void>;
@@ -86,21 +128,38 @@ interface AppContextValue {
 
   // Toasts
   toasts: ToastItem[];
-  pushToast: (message: string, kind?: 'info' | 'error') => void;
+  pushToast: (
+    message: string,
+    kind?: 'info' | 'error',
+    action?: { label: string; onAction: () => void }
+  ) => void;
   dismissToast: (id: string) => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
 
+function parseTableNum(raw: string | number | null | undefined): number | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null;
+  const digits = String(raw).replace(/\D/g, '');
+  if (!digits) return null;
+  const parsed = parseInt(digits, 10);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 export function AppProvider({ children }: { children: React.ReactNode }) {
+  const oidcAuth = useAuth();
   const [user, setUser] = useState<AuthUser | null>(() => authService.getSession());
   const [backendOnline, setBackendOnline] = useState(false);
   const [backendLoading, setBackendLoading] = useState(true);
   const [dataSource, setDataSource] = useState<'backend' | 'mock'>('mock');
   const [backendStats, setBackendStats] = useState<BackendSeatingStats | null>(null);
-  const [optimizerResult] = useState<OptimizerResult | null>(null);
+  const [optimizerResult, setOptimizerResult] = useState<OptimizerResult | null>(null);
+  const [optimizing, setOptimizing] = useState(false);
+  const [movedTableIds, setMovedTableIds] = useState<string[]>([]);
+  const [undoSnapshot, setUndoSnapshot] = useState<SeatingSnapshot | null>(null);
 
-  const [weddings, setWeddings] = useState<Wedding[]>(INITIAL_WEDDINGS);
+  const [rawWeddings, setRawWeddings] = useState<Wedding[]>(INITIAL_WEDDINGS);
   const [venues, setVenues] = useState<Venue[]>(INITIAL_VENUES);
   const [guests, setGuests] = useState<Guest[]>(MOCK_GUESTS_SEED);
   const [customAssignments, setCustomAssignments] = useState<SeatingAssignment[] | null>(null);
@@ -109,13 +168,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [familyTodos, setFamilyTodos] = useState<FamilyTodo[]>(INITIAL_FAMILY_TODOS);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
-  const pushToast = useCallback((message: string, kind: 'info' | 'error' = 'info') => {
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    setToasts((prev) => [...prev.slice(-3), { id, message, kind }]);
-    window.setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3800);
-  }, []);
+  const pushToast = useCallback(
+    (
+      message: string,
+      kind: 'info' | 'error' = 'info',
+      action?: { label: string; onAction: () => void }
+    ) => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      setToasts((prev) => [
+        ...prev.slice(-3),
+        { id, message, kind, actionLabel: action?.label, onAction: action?.onAction },
+      ]);
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, action ? 6500 : 3800);
+    },
+    []
+  );
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -125,18 +194,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     (text: string, weddingId?: string) => {
       const actor = user?.name || 'Priya Sharma';
       setActivities((prev) => [
-        {
-          id: `act-${Date.now()}`,
-          weddingId,
-          text,
-          timeAgo: 'Just now',
-          actor,
-        },
+        { id: `act-${Date.now()}`, weddingId, text, timeAgo: 'Just now', actor },
         ...prev,
       ]);
     },
     [user?.name]
   );
+
+  const flashMovedTables = useCallback((ids: string[]) => {
+    const unique = Array.from(new Set(ids));
+    setMovedTableIds(unique);
+    if (unique.length > 0) {
+      window.setTimeout(() => {
+        setMovedTableIds((curr) => (curr === unique ? [] : curr));
+      }, 6500);
+    }
+  }, []);
 
   const refreshFromBackend = useCallback(async () => {
     setBackendLoading(true);
@@ -160,16 +233,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setDataSource('backend');
         try {
           const remoteSeating = await fetchSeatingAssignments();
-          if (remoteSeating.length > 0) {
-            setCustomAssignments(remoteSeating);
-          } else {
-            setCustomAssignments(null);
-          }
+          setCustomAssignments(remoteSeating.length > 0 ? remoteSeating : null);
         } catch {
           setCustomAssignments(null);
         }
       } else {
-        // Backend is online, but seating.db currently has 0 guests
         setDataSource('mock');
       }
     } catch {
@@ -184,10 +252,63 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     void refreshFromBackend();
   }, [refreshFromBackend]);
 
+  // Sync authenticated Cognito profile
+  useEffect(() => {
+    if (!oidcAuth.isAuthenticated || !oidcAuth.user) return;
+    const profile = oidcAuth.user.profile;
+    const pending = consumePendingOidcSelection();
+    const active = pending ?? getActiveOidcSelection();
+    const email = typeof profile.email === 'string' ? profile.email : '';
+    const displayName =
+      typeof profile.name === 'string' && profile.name.trim()
+        ? profile.name.trim()
+        : active.role === 'planner'
+        ? 'Priya Sharma'
+        : 'Mehra family';
+    const phone =
+      typeof profile.phone_number === 'string' ? profile.phone_number : undefined;
+
+    setUser({
+      id: profile.sub || 'oidc-user',
+      name: displayName,
+      email,
+      phone,
+      role: active.role,
+      companyName: active.role === 'planner' ? 'Utsav Weddings & Events' : undefined,
+      familyName: active.role === 'family' ? displayName : undefined,
+      weddingCode:
+        active.role === 'family' ? active.weddingCode || 'AM-27DEC-400' : undefined,
+    });
+  }, [oidcAuth.isAuthenticated, oidcAuth.user]);
+
   const assignments = useMemo(() => {
     if (customAssignments) return customAssignments;
     return deriveAssignmentsFromGuests(guests);
   }, [customAssignments, guests]);
+
+  // Keep primary wedding's KPIs strictly derived from the live guest store (no contradictions!)
+  const weddings = useMemo(() => {
+    const total = guests.length;
+    const confirmed = guests.filter((g) => g.rsvpStatus === 'confirmed').length;
+    const pending = guests.filter((g) => g.rsvpStatus === 'pending').length;
+    const declined = guests.filter((g) => g.rsvpStatus === 'declined').length;
+    const seated = guests.filter((g) => g.tableId !== null).length;
+    const checkedIn = guests.filter((g) => g.checkedIn).length;
+
+    return rawWeddings.map((w, idx) =>
+      idx === 0
+        ? {
+            ...w,
+            guestCount: total,
+            confirmedCount: confirmed,
+            pendingCount: pending,
+            declinedCount: declined,
+            seatedCount: seated,
+            checkedInCount: checkedIn,
+          }
+        : w
+    );
+  }, [rawWeddings, guests]);
 
   const login = useCallback((email: string, role: UserRole, weddingCode?: string) => {
     const next = authService.login({ email, role, weddingCode });
@@ -211,18 +332,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  const updateProfile = useCallback((patch: Partial<AuthUser>) => {
-    const updated = authService.updateProfile(patch);
-    if (updated) {
-      setUser(updated);
-      pushToast('Profile updated locally');
-    }
-  }, [pushToast]);
+  const updateProfile = useCallback(
+    (patch: Partial<AuthUser>) => {
+      const updated = authService.updateProfile(patch);
+      if (updated) {
+        setUser(updated);
+        pushToast('Profile saved');
+      }
+    },
+    [pushToast]
+  );
 
   const logout = useCallback(() => {
     authService.logout();
+    clearOidcSelection();
     setUser(null);
-  }, []);
+
+    if (oidcAuth.isAuthenticated) {
+      void oidcAuth.removeUser().then(() => {
+        const logoutUrl = buildCognitoLogoutUrl();
+        if (logoutUrl) {
+          window.location.href = logoutUrl;
+        }
+      });
+    }
+  }, [oidcAuth]);
 
   const addWedding = useCallback(
     (wedding: Omit<Wedding, 'id' | 'code' | 'daysUntil'>) => {
@@ -240,7 +374,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           Math.ceil((new Date(wedding.isoDate).getTime() - Date.now()) / 86400000)
         ),
       };
-      setWeddings((prev) => [created, ...prev]);
+      setRawWeddings((prev) => [created, ...prev]);
       logActivity(`Created wedding workspace for ${created.coupleNames}`, created.id);
       pushToast(`Created ${created.coupleNames}`);
       return created;
@@ -252,7 +386,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     (venue: Venue) => {
       setVenues((prev) => [venue, ...prev]);
       logActivity(`Added venue ${venue.name} (${venue.hallName})`);
-      pushToast(`Saved ${venue.name} to venue library`);
+      pushToast(`Saved ${venue.name} to your venue library`);
     },
     [logActivity, pushToast]
   );
@@ -260,6 +394,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const updateGuestRsvp = useCallback(
     async (guestId: number, status: RsvpStatus) => {
       const target = guests.find((g) => g.id === guestId);
+      const prevStatus = target?.rsvpStatus;
       setGuests((prev) =>
         prev.map((g) => (g.id === guestId ? { ...g, rsvpStatus: status } : g))
       );
@@ -267,22 +402,51 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (target?.source === 'backend' && backendOnline) {
         try {
           await apiUpdateRsvp(guestId, status);
-          pushToast(`${target.name} RSVP updated to ${status} (backend)`);
+          pushToast(`${target.name} marked ${status}`);
           logActivity(`Updated ${target.name} RSVP to ${status}`);
           return;
         } catch (err) {
           pushToast(
-            err instanceof Error ? err.message : 'Failed to sync RSVP with backend',
+            err instanceof Error ? err.message : 'Could not save RSVP change',
             'error'
           );
           void refreshFromBackend();
           return;
         }
       }
-      pushToast(`${target?.name ?? 'Guest'} RSVP marked ${status} (mock)`);
+      pushToast(
+        `${target?.name ?? 'Guest'} marked ${status}`,
+        'info',
+        prevStatus && prevStatus !== status
+          ? {
+              label: 'Undo',
+              onAction: () =>
+                setGuests((prev) =>
+                  prev.map((g) => (g.id === guestId ? { ...g, rsvpStatus: prevStatus } : g))
+                ),
+            }
+          : undefined
+      );
       logActivity(`Marked ${target?.name ?? 'Guest'} RSVP as ${status}`);
     },
     [backendOnline, guests, logActivity, pushToast, refreshFromBackend]
+  );
+
+  const bulkConfirmGuests = useCallback(
+    async (guestIds: number[]) => {
+      if (guestIds.length === 0) return;
+      const idSet = new Set(guestIds);
+      setGuests((prev) =>
+        prev.map((g) => (idSet.has(g.id) ? { ...g, rsvpStatus: 'confirmed' } : g))
+      );
+
+      if (dataSource === 'backend' && backendOnline) {
+        await Promise.allSettled(guestIds.map((id) => apiUpdateRsvp(id, 'confirmed')));
+      }
+      logActivity(`Marked ${guestIds.length} guest(s) as confirmed`);
+      pushToast(`${guestIds.length} guest(s) marked confirmed`);
+    },
+    [backendOnline, dataSource, logActivity, pushToast]
   );
 
   const checkInGuest = useCallback(
@@ -299,32 +463,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           } else {
             await apiPatchGuest(guestId, { checked_in: false });
           }
-          pushToast(
-            checkedIn
-              ? `${target.name} checked in (backend)`
-              : `${target.name} check-in cleared (backend)`
-          );
-          logActivity(
-            checkedIn ? `Checked in ${target.name}` : `Cleared check-in for ${target.name}`
-          );
+          pushToast(checkedIn ? `${target.name} checked in` : `${target.name} check-in undone`);
+          logActivity(checkedIn ? `Checked in ${target.name}` : `Undid check-in for ${target.name}`);
           return;
         } catch (err) {
-          pushToast(
-            err instanceof Error ? err.message : 'Check-in request failed',
-            'error'
-          );
+          pushToast(err instanceof Error ? err.message : 'Check-in failed', 'error');
           void refreshFromBackend();
           return;
         }
       }
       pushToast(
-        checkedIn
-          ? `${target?.name ?? 'Guest'} checked in (mock)`
-          : `${target?.name ?? 'Guest'} check-in cleared (mock)`
+        checkedIn ? `${target?.name ?? 'Guest'} checked in` : `${target?.name ?? 'Guest'} check-in undone`
       );
-      logActivity(
-        checkedIn ? `Checked in ${target?.name ?? 'Guest'}` : `Cleared check-in for ${target?.name ?? 'Guest'}`
-      );
+      logActivity(checkedIn ? `Checked in ${target?.name ?? 'Guest'}` : `Undid check-in for ${target?.name ?? 'Guest'}`);
     },
     [backendOnline, guests, logActivity, pushToast, refreshFromBackend]
   );
@@ -338,14 +489,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (target?.source === 'backend' && backendOnline) {
         try {
           await apiPatchGuest(guestId, { notes });
-          pushToast('Guest notes saved (backend)');
+          pushToast('Notes saved');
           return;
         } catch (err) {
-          pushToast(err instanceof Error ? err.message : 'Failed to save notes', 'error');
+          pushToast(err instanceof Error ? err.message : 'Could not save notes', 'error');
           return;
         }
       }
-      pushToast('Guest notes saved (mock)');
+      pushToast('Notes saved');
     },
     [backendOnline, guests, pushToast]
   );
@@ -353,33 +504,44 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const assignGuestTable = useCallback(
     async (guestId: number, tableId: number | null, seatNumber: number | null) => {
       const target = guests.find((g) => g.id === guestId);
+      const prevTable = target?.tableId ?? null;
+      const prevSeat = target?.seatNumber ?? null;
+
       setCustomAssignments(null);
       setGuests((prev) =>
         prev.map((g) => (g.id === guestId ? { ...g, tableId, seatNumber } : g))
       );
+      if (tableId !== null) {
+        flashMovedTables([`T${String(tableId).padStart(2, '0')}`]);
+      }
+
       if (target?.source === 'backend' && backendOnline) {
         try {
-          await apiPatchGuest(guestId, { table_id: tableId, seat_number: seatNumber });
-          pushToast(
-            tableId
-              ? `${target.name} moved to Table ${tableId} (backend)`
-              : `${target.name} unassigned (backend)`
-          );
-          logActivity(
-            tableId
-              ? `Moved ${target.name} to Table ${tableId}`
-              : `Unassigned ${target.name}`
-          );
-          return;
+          await apiPatchGuest(guestId, {
+            table_id: tableId !== null ? formatTableId(tableId) : null,
+            seat_number: seatNumber,
+          });
         } catch (err) {
-          pushToast(err instanceof Error ? err.message : 'Failed to update seat', 'error');
+          pushToast(err instanceof Error ? err.message : 'Could not update seat', 'error');
+          void refreshFromBackend();
           return;
         }
       }
+
       pushToast(
-        tableId
-          ? `${target?.name ?? 'Guest'} moved to Table ${tableId}`
-          : `${target?.name ?? 'Guest'} unassigned`
+        tableId ? `${target?.name ?? 'Guest'} moved to Table ${tableId}` : `${target?.name ?? 'Guest'} unassigned`,
+        'info',
+        {
+          label: 'Undo',
+          onAction: () => {
+            setCustomAssignments(null);
+            setGuests((prev) =>
+              prev.map((g) =>
+                g.id === guestId ? { ...g, tableId: prevTable, seatNumber: prevSeat } : g
+              )
+            );
+          },
+        }
       );
       logActivity(
         tableId
@@ -387,24 +549,319 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           : `Unassigned ${target?.name ?? 'Guest'}`
       );
     },
-    [backendOnline, guests, logActivity, pushToast]
+    [backendOnline, flashMovedTables, guests, logActivity, pushToast, refreshFromBackend]
   );
+
+  const applyOptimizerAssignmentsToGuests = useCallback(
+    (res: OptimizerResult, baseGuests: Guest[]): { nextGuests: Guest[]; nextAssignments: SeatingAssignment[] } => {
+      const map = new Map<number, { tableId: string; seatNumber: number }>();
+      res.assignments.forEach((a) => {
+        const gid = Number(a.guestId ?? a.guest_id);
+        const tid = formatTableId(a.tableId ?? a.table_id);
+        map.set(gid, { tableId: tid, seatNumber: a.seatNumber ?? a.seat_number });
+      });
+
+      const nextGuests = baseGuests.map((g) => {
+        const hit = map.get(g.id);
+        if (!hit) {
+          return g.rsvpStatus !== 'confirmed' ? g : { ...g, tableId: null, seatNumber: null };
+        }
+        return {
+          ...g,
+          tableId: parseTableNum(hit.tableId),
+          seatNumber: hit.seatNumber,
+        };
+      });
+
+      const nextAssignments = deriveAssignmentsFromGuests(nextGuests);
+      return { nextGuests, nextAssignments };
+    },
+    []
+  );
+
+  const runOptimization = useCallback(
+    async (venue: Venue, forceReoptimize = false): Promise<OptimizerResult | null> => {
+      setOptimizing(true);
+      const snapshot: SeatingSnapshot = {
+        guests,
+        assignments,
+        optimizerResult,
+        movedTableIds,
+      };
+
+      try {
+        let res: OptimizerResult;
+        if (dataSource === 'backend' && backendOnline) {
+          res = await runBackendOptimize(venue.tables, forceReoptimize);
+        } else {
+          const nextRun = (optimizerResult?.optimization_run ?? 0) + 1;
+          res = await mockAutoArrangeSeating(
+            guests,
+            venue,
+            forceReoptimize ? [] : assignments,
+            nextRun
+          );
+        }
+
+        setOptimizerResult(res);
+        if (res.status === 'OPTIMAL' || res.status === 'FEASIBLE') {
+          setUndoSnapshot(snapshot);
+          if (dataSource === 'backend' && backendOnline) {
+            await refreshFromBackend();
+          } else {
+            const { nextGuests, nextAssignments } = applyOptimizerAssignmentsToGuests(res, guests);
+            setGuests(nextGuests);
+            setCustomAssignments(nextAssignments);
+          }
+
+          const changedTables = Array.from(
+            new Set(res.changes.map((c) => formatTableId(c.to.tableId)))
+          );
+          flashMovedTables(changedTables.slice(0, 10));
+
+          logActivity(
+            `Auto-arranged seating for ${res.assignments.length} confirmed guests`
+          );
+          pushToast(
+            `Seating arranged · ${res.assignments.length} guests seated`,
+            'info',
+            { label: 'Undo', onAction: () => {
+              setGuests(snapshot.guests);
+              setCustomAssignments(snapshot.assignments);
+              setOptimizerResult(snapshot.optimizerResult);
+              setUndoSnapshot(null);
+            }}
+          );
+        } else if (res.status === 'NO_CONFIRMED_GUESTS') {
+          pushToast('No confirmed guests to seat yet.', 'error');
+        } else {
+          pushToast(res.diagnostics[0] || `Could not arrange seating (${res.status}).`, 'error');
+        }
+        return res;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to arrange seating right now.';
+        pushToast(msg, 'error');
+        return null;
+      } finally {
+        setOptimizing(false);
+      }
+    },
+    [
+      applyOptimizerAssignmentsToGuests,
+      assignments,
+      backendOnline,
+      dataSource,
+      flashMovedTables,
+      guests,
+      logActivity,
+      movedTableIds,
+      optimizerResult,
+      pushToast,
+      refreshFromBackend,
+    ]
+  );
+
+  const submitLateRsvpBatch = useCallback(
+    async (
+      familyName: string,
+      members: LateRsvpMemberDraft[],
+      venue: Venue,
+      onProgress?: (current: number, total: number, memberName: string) => void
+    ): Promise<LateRsvpBatchSummary | null> => {
+      if (members.length === 0) return null;
+      setOptimizing(true);
+
+      const snapshot: SeatingSnapshot = {
+        guests,
+        assignments,
+        optimizerResult,
+        movedTableIds,
+      };
+      setUndoSnapshot(snapshot);
+
+      const familySlug = familyName
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9]+/g, '-')
+        .slice(0, 14) || 'LATE-FAM';
+
+      let workingGuests = [...guests];
+      let workingAssignments = [...assignments];
+      let latestResult: OptimizerResult | null = null;
+      const allChanges: OptimizerChange[] = [];
+      const addedGuests: LateRsvpBatchSummary['addedGuests'] = [];
+      const movedTables = new Set<string>();
+      const diagnostics: string[] = [];
+
+      try {
+        for (let i = 0; i < members.length; i++) {
+          const member = members[i];
+          onProgress?.(i + 1, members.length, member.name);
+
+          if (dataSource === 'backend' && backendOnline) {
+            const res = await submitBackendLateRsvp(
+              {
+                name: member.name.trim(),
+                email:
+                  member.email.trim() ||
+                  `${member.name.toLowerCase().replace(/[^a-z0-9]+/g, '.')}.${Date.now() + i}@family.in`,
+                phone: member.phone.trim() || null,
+                family_id: familySlug,
+                age_group: member.ageGroup,
+                accessibility: member.accessibility,
+                comfort_pref: member.comfortPref,
+                dietary: member.dietary,
+                notes: member.notes.trim() || `Late RSVP · ${familyName}`,
+              },
+              venue.tables
+            );
+            latestResult = res;
+            diagnostics.push(...res.diagnostics);
+            allChanges.push(...res.changes);
+            res.changes.forEach((c) => {
+              movedTables.add(formatTableId(c.from.tableId));
+              movedTables.add(formatTableId(c.to.tableId));
+            });
+            const lastAdded = res.assignments[res.assignments.length - 1];
+            addedGuests.push({
+              name: member.name,
+              tableId: lastAdded ? formatTableId(lastAdded.tableId) : null,
+              seatNumber: lastAdded ? lastAdded.seatNumber : null,
+            });
+          } else {
+            const nextId =
+              workingGuests.reduce((max, g) => Math.max(max, g.id), 0) + 1;
+            const newGuest: Guest = {
+              id: nextId,
+              name: member.name.trim(),
+              email:
+                member.email.trim() ||
+                `${member.name.toLowerCase().replace(/[^a-z0-9]+/g, '.')}.${nextId}@example.in`,
+              phone: member.phone.trim() || null,
+              familyId: familySlug,
+              category: "Bride's family",
+              ageGroup: member.ageGroup,
+              accessibility: member.accessibility,
+              comfortPref: member.comfortPref,
+              dietary: member.dietary,
+              rsvpStatus: 'confirmed',
+              checkedIn: false,
+              tableId: null,
+              seatNumber: null,
+              notes: member.notes.trim() || `Late RSVP · ${familyName}`,
+              prefersWarmArea: member.ageGroup === 'senior',
+              createdAt: new Date().toISOString(),
+              source: 'mock',
+            };
+            const runNum = (latestResult?.optimization_run ?? optimizerResult?.optimization_run ?? 0) + 1;
+            const res = await mockAddLateRsvpGuest(
+              newGuest,
+              workingGuests,
+              venue,
+              workingAssignments,
+              runNum
+            );
+            latestResult = res;
+            diagnostics.push(...res.diagnostics);
+            if (res.status === 'OPTIMAL' || res.status === 'FEASIBLE') {
+              const applied = applyOptimizerAssignmentsToGuests(res, [...workingGuests, newGuest]);
+              workingGuests = applied.nextGuests;
+              workingAssignments = applied.nextAssignments;
+              const seatedNew = workingGuests.find((g) => g.id === newGuest.id);
+              const tLabel = seatedNew?.tableId
+                ? formatTableId(seatedNew.tableId)
+                : null;
+              if (tLabel) movedTables.add(tLabel);
+              res.changes.forEach((c) => {
+                movedTables.add(formatTableId(c.from.tableId));
+                movedTables.add(formatTableId(c.to.tableId));
+              });
+              allChanges.push(...res.changes);
+              addedGuests.push({
+                name: newGuest.name,
+                tableId: tLabel,
+                seatNumber: seatedNew?.seatNumber ?? null,
+              });
+            } else {
+              workingGuests = [...workingGuests, newGuest];
+              addedGuests.push({ name: newGuest.name, tableId: null, seatNumber: null });
+            }
+          }
+        }
+
+        if (dataSource === 'backend' && backendOnline) {
+          await refreshFromBackend();
+        } else {
+          setGuests(workingGuests);
+          setCustomAssignments(workingAssignments);
+        }
+
+        if (latestResult) setOptimizerResult(latestResult);
+        const movedArr = Array.from(movedTables);
+        flashMovedTables(movedArr);
+
+        logActivity(
+          `Seated late RSVP: ${familyName} (${members.length} guest${members.length === 1 ? '' : 's'})`
+        );
+        pushToast(
+          `${familyName} seated · ${allChanges.length} existing guest(s) adjusted`
+        );
+
+        return {
+          familyName,
+          addedGuests,
+          changes: allChanges,
+          diagnostics: Array.from(new Set(diagnostics)),
+          status: latestResult?.status ?? 'INVALID',
+          movedTableIds: movedArr,
+        };
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : 'Late RSVP could not be seated', 'error');
+        return null;
+      } finally {
+        setOptimizing(false);
+      }
+    },
+    [
+      applyOptimizerAssignmentsToGuests,
+      assignments,
+      backendOnline,
+      dataSource,
+      flashMovedTables,
+      guests,
+      logActivity,
+      movedTableIds,
+      optimizerResult,
+      pushToast,
+      refreshFromBackend,
+    ]
+  );
+
+  const undoLastPlanChange = useCallback(() => {
+    if (!undoSnapshot) return;
+    setGuests(undoSnapshot.guests);
+    setCustomAssignments(undoSnapshot.assignments);
+    setOptimizerResult(undoSnapshot.optimizerResult);
+    setMovedTableIds(undoSnapshot.movedTableIds);
+    setUndoSnapshot(null);
+    pushToast('Reverted to the previous seating plan');
+    logActivity('Reverted seating plan to previous version');
+  }, [logActivity, pushToast, undoSnapshot]);
+
+  const clearMovedTables = useCallback(() => setMovedTableIds([]), []);
 
   const addMockGuest = useCallback(
     (guest: Omit<Guest, 'id' | 'createdAt' | 'source'>) => {
       setGuests((prev) => {
         const maxId = prev.reduce((m, g) => Math.max(m, g.id), 0);
-        const created: Guest = {
-          ...guest,
-          id: maxId + 1,
-          createdAt: new Date().toISOString(),
-          source: 'mock',
-        };
-        return [created, ...prev];
+        return [
+          { ...guest, id: maxId + 1, createdAt: new Date().toISOString(), source: 'mock' },
+          ...prev,
+        ];
       });
       setCustomAssignments(null);
-      logActivity(`Added guest ${guest.name} (local mock adapter)`);
-      pushToast(`${guest.name} added (local preview — backend create API pending)`);
+      logActivity(`Added ${guest.name} to guest list`);
+      pushToast(`${guest.name} added`);
     },
     [logActivity, pushToast]
   );
@@ -423,23 +880,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return [...additions, ...prev];
       });
       setCustomAssignments(null);
-      logActivity(`CSV import preview: ${rows.length} guests added locally`);
-      pushToast(`Imported ${rows.length} guests into local preview`);
+      logActivity(`Staged ${rows.length} guests from CSV import`);
+      pushToast(`Staged ${rows.length} guests on this device`);
     },
     [logActivity, pushToast]
   );
 
   const publishWeddingSeating = useCallback(
     (weddingId: string) => {
-      setWeddings((prev) =>
+      setRawWeddings((prev) =>
         prev.map((w) =>
           w.id === weddingId
             ? { ...w, seatingPublished: true, publishedAt: 'Today', status: 'Published' }
             : w
         )
       );
-      logActivity('Published seating plan to family portal', weddingId);
-      pushToast('Seating plan published to the family portal');
+      logActivity('Published seating plan to the family portal', weddingId);
+      pushToast('Seating plan published to the family');
     },
     [logActivity, pushToast]
   );
@@ -459,7 +916,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const addTeamMember = useCallback(
     (member: Omit<TeamMember, 'id'>) => {
       setTeam((prev) => [...prev, { ...member, id: `tm-${Date.now()}` }]);
-      pushToast(`Invited ${member.name} to the team (mock)`);
+      pushToast(`Invited ${member.name}`);
     },
     [pushToast]
   );
@@ -475,7 +932,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     dataSource,
     backendStats,
     optimizerResult,
+    optimizing,
+    movedTableIds,
+    canUndoPlan: undoSnapshot !== null,
     refreshFromBackend,
+    runOptimization,
+    submitLateRsvpBatch,
+    undoLastPlanChange,
+    clearMovedTables,
     weddings,
     venues,
     guests,
@@ -486,6 +950,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     addWedding,
     addVenue,
     updateGuestRsvp,
+    bulkConfirmGuests,
     checkInGuest,
     updateGuestNotes,
     assignGuestTable,

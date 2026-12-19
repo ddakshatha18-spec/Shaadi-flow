@@ -1,243 +1,367 @@
 import React, { useState } from 'react';
-import { ArrowRight, Clock, UserPlus, X } from 'lucide-react';
-import type { AccessibilityNeed, AgeGroup, ComfortPref, LateRsvpDraft } from '../../types';
+import { ArrowRight, Loader2, Plus, Trash2, Undo2, UserPlus, X } from 'lucide-react';
+import type {
+  AccessibilityNeed,
+  AgeGroup,
+  ComfortPref,
+  DietaryPref,
+  LateRsvpMemberDraft,
+  Venue,
+} from '../../types';
+import { useAppState, type LateRsvpBatchSummary } from '../../hooks/useAppState';
+import { LATE_RSVP_DEMO_FAMILY } from '../../data/mockData';
 
 interface LateRsvpModalProps {
   open: boolean;
+  venue: Venue;
   onClose: () => void;
+  onCompleted?: (movedTableIds: string[]) => void;
 }
 
-/**
- * Structure-only Late RSVP experience.
- * Person 2 provides `add_rsvp(...)` in backend/optimizer.py,
- * but Person 3 has not yet exposed a corresponding FastAPI endpoint.
- * Do NOT fake re-optimization results here.
- */
-export function LateRsvpModal({ open, onClose }: LateRsvpModalProps) {
-  const [draft, setDraft] = useState<LateRsvpDraft>({
-    familyName: '',
-    guestCount: 4,
-    accessibility: 'none',
-    comfortPref: 'any',
+function makeBlankMember(index: number): LateRsvpMemberDraft {
+  return {
+    id: `m-${Date.now()}-${index}`,
+    name: '',
+    email: '',
+    phone: '',
     ageGroup: 'adult',
+    accessibility: 'none',
+    comfortPref: 'front',
+    dietary: 'veg',
     notes: '',
-  });
-  const [staged, setStaged] = useState<LateRsvpDraft | null>(null);
+  };
+}
+
+export function LateRsvpModal({ open, venue, onClose, onCompleted }: LateRsvpModalProps) {
+  const { submitLateRsvpBatch, undoLastPlanChange, canUndoPlan, optimizing, dataSource, guests } =
+    useAppState();
+
+  const [familyName, setFamilyName] = useState('');
+  const [members, setMembers] = useState<LateRsvpMemberDraft[]>([makeBlankMember(1)]);
+  const [progress, setProgress] = useState<{ current: number; total: number; name: string } | null>(
+    null
+  );
+  const [summary, setSummary] = useState<LateRsvpBatchSummary | null>(null);
 
   if (!open) return null;
 
-  const handleStage = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!draft.familyName.trim()) return;
-    setStaged({ ...draft });
+  const updateMember = (id: string, patch: Partial<LateRsvpMemberDraft>) => {
+    setMembers((prev) => prev.map((m) => (m.id === id ? { ...m, ...patch } : m)));
   };
+
+  const removeMember = (id: string) => {
+    setMembers((prev) => (prev.length > 1 ? prev.filter((m) => m.id !== id) : prev));
+  };
+
+  const loadDemoFamily = () => {
+    setFamilyName(LATE_RSVP_DEMO_FAMILY.familyName);
+    setMembers(
+      LATE_RSVP_DEMO_FAMILY.members.map((m, idx) => ({
+        ...m,
+        id: `demo-${Date.now()}-${idx}`,
+      }))
+    );
+    setSummary(null);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const validMembers = members.filter((m) => m.name.trim());
+    if (!familyName.trim() || validMembers.length === 0) return;
+
+    setSummary(null);
+    const res = await submitLateRsvpBatch(
+      familyName.trim(),
+      validMembers,
+      venue,
+      (current, total, name) => setProgress({ current, total, name })
+    );
+    setProgress(null);
+    if (res) {
+      setSummary(res);
+      onCompleted?.(res.movedTableIds);
+    }
+  };
+
+  const guestNameById = new Map(guests.map((g) => [String(g.id), g.name]));
 
   return (
     <div className="sf-backdrop" onClick={onClose}>
       <div className="sf-modal sf-modal--lg" onClick={(e) => e.stopPropagation()}>
         <div className="sf-modal__header">
           <div>
-            <h2 className="sf-modal__title">Late RSVP Request</h2>
-            <p className="sf-muted" style={{ fontSize: 12.5, marginTop: 4 }}>
-              Prepare late-arriving family details and review seating impact once the backend
-              exposes Person 2&apos;s <code>add_rsvp</code> endpoint.
+            <h2 className="sf-modal__title">A family just RSVP&apos;d</h2>
+            <p className="sf-muted" style={{ fontSize: 13, marginTop: 4 }}>
+              Add each family member and we&apos;ll seat them while keeping as many existing seats
+              unchanged as possible.
             </p>
           </div>
-          <button type="button" className="sf-btn sf-btn--ghost sf-btn--sm" onClick={onClose}>
+          <button
+            type="button"
+            className="sf-btn sf-btn--ghost sf-btn--sm"
+            aria-label="Close"
+            onClick={onClose}
+          >
             <X size={18} />
           </button>
         </div>
 
-        <div
-          style={{
-            marginBottom: 18,
-            padding: '10px 14px',
-            borderRadius: 12,
-            background: 'var(--warning-bg)',
-            border: '1px solid #EBD1A0',
-            fontSize: 12.5,
-            color: '#6C4A10',
-            display: 'flex',
-            alignItems: 'flex-start',
-            gap: 8,
-            lineHeight: 1.45,
-          }}
-        >
-          <Clock size={15} style={{ flexShrink: 0, marginTop: 2 }} />
-          <span>
-            <strong>Awaiting backend endpoint:</strong> Re-optimization is disabled until Person 3
-            wires Person 2&apos;s <code>add_rsvp</code> optimizer function into FastAPI. Submitting
-            below previews the review layout without modifying backend seating.
-          </span>
-        </div>
-
-        <form onSubmit={handleStage} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div className="sf-grid-2" style={{ gap: 12 }}>
-            <div className="sf-field">
-              <label className="sf-label" htmlFor="lr-family">
-                Family / group name
+        <form onSubmit={(e) => void handleSubmit(e)} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{ display: 'flex', gap: 12, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+            <div className="sf-field" style={{ flex: 1, minWidth: 220 }}>
+              <label className="sf-label" htmlFor="lr-fam-name">
+                Family name
               </label>
               <input
-                id="lr-family"
+                id="lr-fam-name"
                 className="sf-input"
                 required
-                value={draft.familyName}
-                onChange={(e) => setDraft({ ...draft, familyName: e.target.value })}
+                value={familyName}
+                onChange={(e) => setFamilyName(e.target.value)}
                 placeholder="e.g. Sharma Family"
               />
             </div>
-            <div className="sf-field">
-              <label className="sf-label" htmlFor="lr-count">
-                Number of guests
-              </label>
-              <input
-                id="lr-count"
-                type="number"
-                min={1}
-                max={20}
-                className="sf-input"
-                value={draft.guestCount}
-                onChange={(e) =>
-                  setDraft({ ...draft, guestCount: Math.max(1, Number(e.target.value) || 1) })
-                }
-              />
-            </div>
+
+            {dataSource === 'mock' && (
+              <button
+                type="button"
+                className="sf-btn sf-btn--secondary sf-btn--sm"
+                onClick={loadDemoFamily}
+                disabled={optimizing}
+              >
+                Load sample family (4)
+              </button>
+            )}
           </div>
 
-          <div className="sf-grid-3" style={{ gap: 12 }}>
-            <div className="sf-field">
-              <label className="sf-label" htmlFor="lr-age">
-                Primary age group
-              </label>
-              <select
-                id="lr-age"
-                className="sf-select"
-                value={draft.ageGroup}
-                onChange={(e) => setDraft({ ...draft, ageGroup: e.target.value as AgeGroup })}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: 300, overflowY: 'auto', paddingRight: 4 }}>
+            {members.map((member, index) => (
+              <div
+                key={member.id}
+                style={{
+                  background: 'var(--ivory)',
+                  border: '1px solid var(--border)',
+                  borderRadius: 12,
+                  padding: 12,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                }}
               >
-                <option value="adult">Adult</option>
-                <option value="senior">Senior / elderly</option>
-                <option value="child">Child</option>
-              </select>
-            </div>
-            <div className="sf-field">
-              <label className="sf-label" htmlFor="lr-access">
-                Accessibility requirement
-              </label>
-              <select
-                id="lr-access"
-                className="sf-select"
-                value={draft.accessibility}
-                onChange={(e) =>
-                  setDraft({ ...draft, accessibility: e.target.value as AccessibilityNeed })
-                }
-              >
-                <option value="none">None</option>
-                <option value="wheelchair">Wheelchair</option>
-                <option value="hearing">Hearing</option>
-                <option value="vision">Vision</option>
-              </select>
-            </div>
-            <div className="sf-field">
-              <label className="sf-label" htmlFor="lr-comfort">
-                Comfort preference
-              </label>
-              <select
-                id="lr-comfort"
-                className="sf-select"
-                value={draft.comfortPref}
-                onChange={(e) =>
-                  setDraft({ ...draft, comfortPref: e.target.value as ComfortPref })
-                }
-              >
-                <option value="any">Any zone</option>
-                <option value="front">Front / near stage</option>
-                <option value="middle">Middle</option>
-                <option value="back">Back</option>
-                <option value="aisle">Aisle / warm area</option>
-              </select>
-            </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--plum)' }}>
+                    Member {index + 1}
+                  </span>
+                  {members.length > 1 && (
+                    <button
+                      type="button"
+                      className="sf-btn sf-btn--ghost sf-btn--sm"
+                      style={{ padding: 4, minHeight: 28 }}
+                      aria-label={`Remove member ${index + 1}`}
+                      onClick={() => removeMember(member.id)}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  )}
+                </div>
+
+                <div className="sf-grid-2" style={{ gap: 10 }}>
+                  <input
+                    className="sf-input"
+                    required
+                    placeholder="Full name"
+                    value={member.name}
+                    onChange={(e) => updateMember(member.id, { name: e.target.value })}
+                  />
+                  <input
+                    className="sf-input"
+                    type="email"
+                    placeholder="Email (optional in demo)"
+                    value={member.email}
+                    onChange={(e) => updateMember(member.id, { email: e.target.value })}
+                  />
+                </div>
+
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                    gap: 8,
+                  }}
+                >
+                  <select
+                    className="sf-select"
+                    aria-label="Age group"
+                    value={member.ageGroup}
+                    onChange={(e) =>
+                      updateMember(member.id, { ageGroup: e.target.value as AgeGroup })
+                    }
+                  >
+                    <option value="adult">Adult</option>
+                    <option value="senior">Senior</option>
+                    <option value="child">Child</option>
+                  </select>
+                  <select
+                    className="sf-select"
+                    aria-label="Accessibility"
+                    value={member.accessibility}
+                    onChange={(e) =>
+                      updateMember(member.id, {
+                        accessibility: e.target.value as AccessibilityNeed,
+                      })
+                    }
+                  >
+                    <option value="none">No access need</option>
+                    <option value="wheelchair">Wheelchair</option>
+                    <option value="hearing">Hearing</option>
+                    <option value="vision">Vision</option>
+                  </select>
+                  <select
+                    className="sf-select"
+                    aria-label="Comfort preference"
+                    value={member.comfortPref}
+                    onChange={(e) =>
+                      updateMember(member.id, { comfortPref: e.target.value as ComfortPref })
+                    }
+                  >
+                    <option value="front">Near stage</option>
+                    <option value="middle">Middle</option>
+                    <option value="back">Back</option>
+                    <option value="aisle">Aisle / warm</option>
+                    <option value="any">Any area</option>
+                  </select>
+                  <select
+                    className="sf-select"
+                    aria-label="Dietary preference"
+                    value={member.dietary}
+                    onChange={(e) =>
+                      updateMember(member.id, { dietary: e.target.value as DietaryPref })
+                    }
+                  >
+                    <option value="veg">Veg</option>
+                    <option value="jain">Jain</option>
+                    <option value="non-veg">Non-veg</option>
+                    <option value="vegan">Vegan</option>
+                  </select>
+                </div>
+              </div>
+            ))}
           </div>
 
-          <div className="sf-field">
-            <label className="sf-label" htmlFor="lr-notes">
-              Special notes
-            </label>
-            <textarea
-              id="lr-notes"
-              className="sf-textarea"
-              style={{ minHeight: 68 }}
-              value={draft.notes}
-              onChange={(e) => setDraft({ ...draft, notes: e.target.value })}
-              placeholder="Away from AC vents, keep together with relatives, dietary needs..."
-            />
-          </div>
-
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-            <button type="submit" className="sf-btn sf-btn--secondary sf-btn--sm">
-              <UserPlus size={14} />
-              Preview impact layout
-            </button>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <button
               type="button"
-              className="sf-btn sf-btn--primary sf-btn--sm"
-              disabled
-              title="Awaiting backend add_rsvp endpoint from Person 3"
+              className="sf-btn sf-btn--secondary sf-btn--sm"
+              disabled={optimizing}
+              onClick={() => setMembers((prev) => [...prev, makeBlankMember(prev.length + 1)])}
             >
-              Re-optimize seating (pending API)
+              <Plus size={14} /> Add another member
             </button>
+
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+              {progress && (
+                <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--burgundy)' }}>
+                  Seating member {progress.current} of {progress.total}…
+                </span>
+              )}
+              <button
+                type="submit"
+                className="sf-btn sf-btn--primary"
+                disabled={optimizing}
+              >
+                {optimizing ? <Loader2 size={15} className="sf-spin" /> : <UserPlus size={15} />}
+                <span>
+                  {optimizing
+                    ? 'Finding seats...'
+                    : `Seat ${members.length} guest${members.length === 1 ? '' : 's'}`}
+                </span>
+              </button>
+            </div>
           </div>
         </form>
 
-        {/* Impact review structure (awaiting real backend response) */}
-        <div
-          style={{
-            marginTop: 22,
-            paddingTop: 18,
-            borderTop: '1px solid var(--border)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 12,
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <h3 style={{ fontSize: 17, color: 'var(--plum)' }}>Seating impact review</h3>
-            <span className="sf-badge sf-badge--neutral">Awaiting backend result</span>
-          </div>
+        {/* Before / After summary */}
+        {summary && (
+          <div
+            style={{
+              marginTop: 20,
+              paddingTop: 18,
+              borderTop: '1px solid var(--border)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <h3 style={{ fontSize: 18, color: 'var(--plum)' }}>
+                What changed for {summary.familyName}
+              </h3>
+              {canUndoPlan && (
+                <button
+                  type="button"
+                  className="sf-btn sf-btn--secondary sf-btn--sm"
+                  onClick={() => {
+                    undoLastPlanChange();
+                    setSummary(null);
+                  }}
+                >
+                  <Undo2 size={13} /> Undo
+                </button>
+              )}
+            </div>
 
-          <div className="sf-grid-2" style={{ gap: 10 }}>
-            <div className="sf-alert-item">
-              <div className="sf-alert-item__title">Newly added guests</div>
-              <div className="sf-alert-item__detail">
-                {staged
-                  ? `${staged.familyName} · ${staged.guestCount} guest(s) (${staged.accessibility}, ${staged.comfortPref}) — not submitted to backend.`
-                  : 'Will list confirmed late-RSVP guests included in the run.'}
+            <div className="sf-grid-2" style={{ gap: 10 }}>
+              <div className="sf-alert-item">
+                <div className="sf-alert-item__title">
+                  Newly seated ({summary.addedGuests.length})
+                </div>
+                <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5 }}>
+                  {summary.addedGuests.map((a, i) => (
+                    <div key={i}>
+                      <strong>{a.name}</strong> →{' '}
+                      {a.tableId ? `${a.tableId}, Seat ${a.seatNumber ?? 1}` : 'Needs manual seat'}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="sf-alert-item">
+                <div className="sf-alert-item__title">
+                  Existing guests moved ({summary.changes.length})
+                </div>
+                <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5 }}>
+                  {summary.changes.length === 0 ? (
+                    <div className="sf-muted">
+                      Everyone else kept their original seat!
+                    </div>
+                  ) : (
+                    summary.changes.map((c, idx) => (
+                      <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                        <strong>
+                          {guestNameById.get(String(c.guestId)) || `Guest ${c.guestId}`}
+                        </strong>
+                        <span>
+                          {String(c.from.tableId)} S{c.from.seatNumber ?? '—'}
+                        </span>
+                        <ArrowRight size={12} />
+                        <span>
+                          {String(c.to.tableId)} S{c.to.seatNumber ?? '—'}
+                        </span>
+                      </div>
+                    ))
+                  )}
+                </div>
               </div>
             </div>
-            <div className="sf-alert-item">
-              <div className="sf-alert-item__title">Existing assignments preserved</div>
-              <div className="sf-alert-item__detail">
-                Will show retention status once the backend returns the optimizer&apos;s{' '}
-                <code>changes</code> array.
+
+            {summary.diagnostics.length > 0 && (
+              <div className="sf-alert-item" style={{ background: '#FEF6F5', borderColor: '#EDCACA' }}>
+                <div className="sf-alert-item__title">Notes</div>
+                <div className="sf-alert-item__detail">{summary.diagnostics.join(' · ')}</div>
               </div>
-            </div>
-            <div className="sf-alert-item">
-              <div className="sf-alert-item__title">
-                Guests who changed tables <ArrowRight size={11} style={{ display: 'inline' }} />
-              </div>
-              <div className="sf-alert-item__detail">
-                Previous and new table/seat numbers will appear here from <code>changes</code>.
-              </div>
-            </div>
-            <div className="sf-alert-item">
-              <div className="sf-alert-item__title">Remaining constraints</div>
-              <div className="sf-alert-item__detail">
-                Will display <code>diagnostics</code> and <code>excluded_guest_ids</code> returned
-                by the solver.
-              </div>
-            </div>
+            )}
           </div>
-        </div>
+        )}
       </div>
     </div>
   );

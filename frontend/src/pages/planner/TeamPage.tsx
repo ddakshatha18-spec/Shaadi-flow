@@ -35,8 +35,7 @@ export function TeamPage() {
             Team &amp; <em>Access</em>
           </h1>
           <p className="sf-page-subtitle">
-            Manage planners, coordinators and check-in desk staff. (Mock data until backend auth is
-            added.)
+            Manage planners, coordinators and welcome-desk staff.
           </p>
         </div>
 

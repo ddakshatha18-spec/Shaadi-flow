@@ -253,9 +253,6 @@ export function VenuesPage() {
             <div className="sf-modal__header">
               <div>
                 <h2 className="sf-modal__title">Add saved venue</h2>
-                <p className="sf-muted" style={{ fontSize: 12.5, marginTop: 4 }}>
-                  Stored locally in preview state until venue APIs are built.
-                </p>
               </div>
               <button
                 type="button"

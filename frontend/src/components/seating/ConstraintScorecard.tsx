@@ -3,6 +3,7 @@ import {
   Accessibility,
   CheckCircle2,
   Clock,
+  MapPin,
   ShieldAlert,
   Table2,
   Users,
@@ -20,51 +21,15 @@ const CATEGORY_ICONS: Record<ConstraintCategoryKey, LucideIcon> = {
   family_preferences: Users,
 };
 
-export const DEFAULT_CONSTRAINT_SCORECARD: ConstraintScorecardItem[] = [
-  {
-    key: 'draught_comfort',
-    title: 'Draught and comfort',
-    status: 'awaiting',
-    guestCount: null,
-    explanation: 'Awaiting optimizer results from the backend to verify warm-zone and AC-vent comfort rules.',
-  },
-  {
-    key: 'accessibility',
-    title: 'Accessibility',
-    status: 'awaiting',
-    guestCount: null,
-    explanation: 'Awaiting optimizer results and venue suitability metadata (wheelchair, hearing, vision).',
-  },
-  {
-    key: 'separation',
-    title: 'Guest separation',
-    status: 'awaiting',
-    guestCount: null,
-    explanation: 'Awaiting optimizer results and backend relationship fields for separation constraints.',
-  },
-  {
-    key: 'capacity',
-    title: 'Table capacity',
-    status: 'awaiting',
-    guestCount: null,
-    explanation: 'Awaiting optimizer output to confirm every table stays within its seat capacity.',
-  },
-  {
-    key: 'family_preferences',
-    title: 'Family cohesion and preferences',
-    status: 'awaiting',
-    guestCount: null,
-    explanation: 'Awaiting optimizer score and diagnostics for family grouping and seating preferences.',
-  },
-];
-
 interface ConstraintScorecardProps {
-  items?: ConstraintScorecardItem[];
+  items: ConstraintScorecardItem[];
+  onShowOnMap?: (tableId: string) => void;
   compact?: boolean;
 }
 
 export function ConstraintScorecard({
-  items = DEFAULT_CONSTRAINT_SCORECARD,
+  items,
+  onShowOnMap,
   compact = false,
 }: ConstraintScorecardProps) {
   return (
@@ -73,18 +38,23 @@ export function ConstraintScorecard({
         const Icon = CATEGORY_ICONS[item.key];
         const statusMeta =
           item.status === 'pass'
-            ? { label: 'Pass', badge: 'sf-badge--confirmed', StatusIcon: CheckCircle2 }
+            ? { label: 'All good', badge: 'sf-badge--confirmed', StatusIcon: CheckCircle2 }
             : item.status === 'fail'
-            ? { label: 'Needs review', badge: 'sf-badge--declined', StatusIcon: XCircle }
-            : { label: 'Awaiting results', badge: 'sf-badge--neutral', StatusIcon: Clock };
+            ? { label: 'Needs attention', badge: 'sf-badge--declined', StatusIcon: XCircle }
+            : {
+                label: item.sourceLabel === 'Needs guest relationship data' ? 'Unavailable' : 'Not yet',
+                badge: 'sf-badge--neutral',
+                StatusIcon: Clock,
+              };
         const StatusIcon = statusMeta.StatusIcon;
+        const firstTable = item.affectedTableIds?.[0];
 
         return (
           <div
             key={item.key}
             style={{
-              background: 'var(--ivory)',
-              border: '1px solid var(--border)',
+              background: item.status === 'fail' ? '#FEF6F5' : 'var(--ivory)',
+              border: item.status === 'fail' ? '1px solid #EDCACA' : '1px solid var(--border)',
               borderRadius: 12,
               padding: compact ? '10px 12px' : '12px 14px',
               display: 'flex',
@@ -105,13 +75,13 @@ export function ConstraintScorecard({
                 style={{
                   display: 'flex',
                   alignItems: 'center',
-                  gap: 8,
+                  gap: 7,
                   fontSize: 13,
                   fontWeight: 600,
                   color: 'var(--plum)',
                 }}
               >
-                <Icon size={15} />
+                <Icon size={14} />
                 <span>{item.title}</span>
               </div>
 
@@ -125,28 +95,31 @@ export function ConstraintScorecard({
               {item.explanation}
             </div>
 
-            {(item.guestCount !== null || item.suggestedAction) && (
+            {(item.sourceLabel || (item.status === 'fail' && firstTable && onShowOnMap)) && (
               <div
                 style={{
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   gap: 8,
-                  fontSize: 11.5,
-                  color: 'var(--text-subtle)',
-                  paddingTop: 4,
+                  paddingTop: 5,
                   borderTop: '1px dashed var(--border-strong)',
+                  fontSize: 11,
+                  color: 'var(--text-subtle)',
+                  flexWrap: 'wrap',
                 }}
               >
-                <span>
-                  {item.guestCount !== null
-                    ? `${item.guestCount} guest${item.guestCount === 1 ? '' : 's'} involved`
-                    : ''}
-                </span>
-                {item.suggestedAction && (
-                  <span style={{ color: 'var(--burgundy)', fontWeight: 600 }}>
-                    {item.suggestedAction}
-                  </span>
+                <span>{item.sourceLabel || ''}</span>
+                {item.status === 'fail' && firstTable && onShowOnMap && (
+                  <button
+                    type="button"
+                    className="sf-btn sf-btn--secondary sf-btn--sm"
+                    style={{ minHeight: 28, padding: '3px 10px', fontSize: 11 }}
+                    onClick={() => onShowOnMap(firstTable)}
+                  >
+                    <MapPin size={11} />
+                    <span>Show on map ({firstTable})</span>
+                  </button>
                 )}
               </div>
             )}

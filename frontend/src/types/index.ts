@@ -40,7 +40,7 @@ export interface BackendGuest {
   dietary: string | null;
   rsvp_status: string;
   checked_in: boolean;
-  table_id: number | null;
+  table_id: string | number | null;
   seat_number: number | null;
   notes: string | null;
   created_at: string;
@@ -50,7 +50,7 @@ export interface BackendGuest {
 export interface BackendGuestUpdate {
   rsvp_status?: RsvpStatus;
   checked_in?: boolean;
-  table_id?: number | null;
+  table_id?: string | number | null;
   seat_number?: number | null;
   notes?: string | null;
 }
@@ -59,7 +59,7 @@ export interface BackendGuestUpdate {
 export interface BackendSeatingItem {
   guest_id: number;
   name: string;
-  table_id: number;
+  table_id: string | number;
   seat_number: number | null;
   family_id: string | null;
   accessibility: string | null;
@@ -74,16 +74,54 @@ export interface BackendSeatingStats {
   pending_rsvp: number;
 }
 
-/** Matches FastAPI backend POST /optimize response */
+/** Matches FastAPI backend TableIn */
+export interface BackendTableIn {
+  id: string;
+  capacity: number;
+  wheelchair_accessible: boolean;
+  hearing_accessible: boolean;
+  vision_accessible: boolean;
+  comfortable: boolean;
+  zones: string[];
+  draughty: boolean;
+}
+
+/** Matches FastAPI backend POST /optimize request */
+export interface BackendOptimizeRequest {
+  tables: BackendTableIn[];
+  force_reoptimize?: boolean;
+}
+
+/** Matches FastAPI backend POST /guests/late-rsvp request */
+export interface BackendLateRsvpRequest {
+  name: string;
+  email: string;
+  phone?: string | null;
+  family_id?: string | null;
+  age_group: AgeGroup;
+  accessibility: AccessibilityNeed;
+  comfort_pref: ComfortPref;
+  dietary: DietaryPref;
+  notes?: string | null;
+  tables: BackendTableIn[];
+}
+
+/** Matches FastAPI backend POST /optimize and /guests/late-rsvp response */
 export interface BackendOptimizeResponse {
   status: string;
-  message: string;
   assignments: Array<{
-    guest_id: number;
-    table_id: number;
+    guest_id: string;
+    table_id: string;
     seat_number: number;
     optimization_run: number;
   }>;
+  objective_score: number | null;
+  changes: OptimizerChange[];
+  diagnostics: string[];
+  excluded_guest_ids: string[];
+  optimization_run: number | null;
+  wall_time_seconds: number | null;
+  message?: string | null;
 }
 
 /** Unified frontend Guest model */
@@ -272,12 +310,13 @@ export interface OptimizerChange {
 export interface OptimizerResult {
   status: OptimizerStatus;
   assignments: OptimizerAssignment[];
-  optimization_run?: number;
+  optimization_run?: number | null;
   objective_score: number | null;
   changes: OptimizerChange[];
   diagnostics: string[];
   excluded_guest_ids?: Array<number | string>;
   wall_time_seconds: number;
+  message?: string | null;
 }
 
 export type ConstraintCategoryKey =
@@ -294,6 +333,28 @@ export interface ConstraintScorecardItem {
   guestCount: number | null;
   explanation: string;
   suggestedAction?: string;
+  sourceLabel?: 'Checked from the plan' | 'From auto-arrange' | 'Needs guest relationship data';
+  affectedTableIds?: string[];
+  affectedGuestNames?: string[];
+}
+
+export interface LateRsvpMemberDraft {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  ageGroup: AgeGroup;
+  accessibility: AccessibilityNeed;
+  comfortPref: ComfortPref;
+  dietary: DietaryPref;
+  notes: string;
+}
+
+export interface SeatingSnapshot {
+  guests: Guest[];
+  assignments: SeatingAssignment[];
+  optimizerResult: OptimizerResult | null;
+  movedTableIds: string[];
 }
 
 export interface LateRsvpDraft {

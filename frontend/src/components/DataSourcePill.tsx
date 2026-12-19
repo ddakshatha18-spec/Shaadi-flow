@@ -1,20 +1,31 @@
 import React from 'react';
 import { RefreshCw } from 'lucide-react';
 import { useAppState } from '../hooks/useAppState';
+import { useDevMode } from '../utils/devMode';
 
 export function DataSourcePill({ showRefresh = false }: { showRefresh?: boolean }) {
   const { dataSource, backendOnline, backendLoading, refreshFromBackend } = useAppState();
+  const isDev = useDevMode();
 
   const label = backendLoading
-    ? 'Checking API...'
+    ? 'Loading...'
     : dataSource === 'backend'
-    ? 'Live FastAPI backend'
-    : backendOnline
-    ? 'Sample preview (DB empty)'
-    : 'Sample preview (API offline)';
+    ? 'Live'
+    : isDev
+    ? backendOnline
+      ? 'Demo data (DB empty)'
+      : 'Demo data (API offline)'
+    : 'Demo data';
 
   return (
-    <span className="sf-source-pill" title="Shows whether displayed guest/seating records come from FastAPI or local preview data">
+    <span
+      className="sf-source-pill"
+      title={
+        dataSource === 'backend'
+          ? 'Connected to live guest records'
+          : 'Using built-in demo data until your guest list is loaded'
+      }
+    >
       <span
         className={`sf-source-dot ${
           dataSource === 'backend' ? 'sf-source-dot--live' : 'sf-source-dot--mock'
@@ -26,7 +37,8 @@ export function DataSourcePill({ showRefresh = false }: { showRefresh?: boolean 
           type="button"
           onClick={() => void refreshFromBackend()}
           disabled={backendLoading}
-          title="Reconnect / refresh from backend"
+          title="Refresh guest list"
+          aria-label="Refresh guest list"
           style={{
             background: 'none',
             border: 'none',

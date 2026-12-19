@@ -73,9 +73,9 @@ export function MyWeddingsPage() {
 
       <div className="sf-grid-3">
         {weddings.map((wedding) => {
-          const confirmedPct =
-            wedding.guestCount > 0
-              ? Math.round((wedding.confirmedCount / wedding.guestCount) * 100)
+          const seatingPct =
+            wedding.confirmedCount > 0
+              ? Math.min(100, Math.round((wedding.seatedCount / wedding.confirmedCount) * 100))
               : 0;
           return (
             <div
@@ -160,11 +160,11 @@ export function MyWeddingsPage() {
                       marginBottom: 6,
                     }}
                   >
-                    <span>RSVP confirmation</span>
-                    <span>{confirmedPct}%</span>
+                    <span>Seating</span>
+                    <span>{seatingPct}%</span>
                   </div>
                   <div className="sf-progress sf-progress--light">
-                    <div className="sf-progress__bar" style={{ width: `${confirmedPct}%` }} />
+                    <div className="sf-progress__bar" style={{ width: `${seatingPct}%` }} />
                   </div>
                 </div>
 
@@ -189,9 +189,6 @@ export function MyWeddingsPage() {
             <div className="sf-modal__header">
               <div>
                 <h2 className="sf-modal__title">Create new wedding</h2>
-                <p className="sf-muted" style={{ fontSize: 12.5, marginTop: 4 }}>
-                  Stored locally in preview state until wedding CRUD APIs are implemented.
-                </p>
               </div>
               <button
                 type="button"

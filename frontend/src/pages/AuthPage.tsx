@@ -1,7 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useAuth } from 'react-oidc-context';
+import { Loader2, LogIn } from 'lucide-react';
 import { BrandMark } from '../components/BrandMark';
 import { useAppState } from '../hooks/useAppState';
+import { savePendingOidcSelection } from '../config/cognito';
 import type { UserRole } from '../types';
 
 export function AuthPage() {
@@ -11,45 +14,42 @@ export function AuthPage() {
 
   const [role, setRole] = useState<UserRole>(initialRole);
   const [mode, setMode] = useState<'signup' | 'login'>(initialMode);
-  const [name, setName] = useState('');
-  const [company, setCompany] = useState('');
   const [weddingCode, setWeddingCode] = useState('AM-27DEC-400');
-  const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState('');
-  const [password, setPassword] = useState('');
 
-  const { login, register, pushToast } = useAppState();
+  const oidcAuth = useAuth();
+  const { user, login, pushToast } = useAppState();
   const navigate = useNavigate();
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (mode === 'login') {
-      login(
-        email || (role === 'planner' ? 'priya@utsavweddings.in' : 'family@mehra.in'),
-        role,
-        weddingCode
-      );
+  // If already authenticated via Cognito, route straight to workspace
+  useEffect(() => {
+    if (oidcAuth.isAuthenticated && user) {
+      navigate(user.role === 'family' ? '/family' : '/planner', { replace: true });
+    }
+  }, [oidcAuth.isAuthenticated, user, navigate]);
+
+  const handleCognitoSignIn = async () => {
+    savePendingOidcSelection(role, role === 'family' ? weddingCode : undefined);
+    try {
+      await oidcAuth.signinRedirect();
+    } catch (err) {
       pushToast(
-        role === 'planner'
-          ? 'Signed in to planner workspace (mock auth)'
-          : 'Entered family portal (mock auth)'
-      );
-    } else {
-      register({
-        name: name || (role === 'planner' ? 'Priya Sharma' : 'Mehra family'),
-        email: email || (role === 'planner' ? 'priya@utsavweddings.in' : 'family@mehra.in'),
-        phone,
-        role,
-        companyName: company || 'Utsav Weddings & Events',
-        weddingCode,
-      });
-      pushToast(
-        role === 'planner'
-          ? 'Planner account created (mock auth)'
-          : 'Family account created (mock auth)'
+        err instanceof Error ? err.message : 'Unable to start sign-in redirect',
+        'error'
       );
     }
+  };
 
+  const handleLocalPreview = () => {
+    login(
+      role === 'planner' ? 'priya@utsavweddings.in' : 'family@mehra.in',
+      role,
+      role === 'family' ? weddingCode : undefined
+    );
+    pushToast(
+      role === 'planner'
+        ? 'Entered planner workspace (local preview)'
+        : 'Entered family portal (local preview)'
+    );
     navigate(role === 'planner' ? '/planner' : '/family');
   };
 
@@ -61,7 +61,7 @@ export function AuthPage() {
         gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))',
       }}
     >
-      {/* Left Atmospheric Panel (matches reference images 3 & 4) */}
+      {/* Left Atmospheric Panel (preserves original ShaadiFlow design) */}
       <div
         className="sf-atmosphere"
         style={{
@@ -130,7 +130,7 @@ export function AuthPage() {
         </div>
       </div>
 
-      {/* Right Warm Ivory Form Panel */}
+      {/* Right Warm Ivory Panel */}
       <div
         style={{
           background: 'var(--ivory)',
@@ -182,7 +182,7 @@ export function AuthPage() {
               fontSize: 30,
               lineHeight: 1.15,
               color: 'var(--plum)',
-              marginBottom: 22,
+              marginBottom: 10,
             }}
           >
             {mode === 'signup' ? 'Create your ' : 'Welcome back, '}
@@ -192,115 +192,76 @@ export function AuthPage() {
             {mode === 'signup' ? ' account' : ''}
           </h2>
 
-          <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 15 }}>
-            {mode === 'signup' && (
-              <div className="sf-field">
-                <label className="sf-label" htmlFor="auth-name">
-                  Full name
-                </label>
-                <input
-                  id="auth-name"
-                  className="sf-input"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder={role === 'planner' ? 'Priya Sharma' : 'Mehra Family'}
-                />
-              </div>
-            )}
+          <p className="sf-muted" style={{ fontSize: 13.5, lineHeight: 1.55, marginBottom: 22 }}>
+            {mode === 'signup'
+              ? 'You’ll be redirected to our secure sign-in screen to create your account and verify your email or phone.'
+              : 'Sign in securely with your email or phone number to access your ShaadiFlow workspace.'}
+          </p>
 
-            {role === 'planner' && mode === 'signup' && (
-              <div className="sf-field">
-                <label className="sf-label" htmlFor="auth-company">
-                  Company
-                </label>
-                <input
-                  id="auth-company"
-                  className="sf-input"
-                  value={company}
-                  onChange={(e) => setCompany(e.target.value)}
-                  placeholder="Utsav Weddings & Events"
-                />
-              </div>
-            )}
-
-            {role === 'family' && (
-              <div className="sf-field">
-                <label className="sf-label" htmlFor="auth-code">
-                  Wedding code (from your planner)
-                </label>
-                <input
-                  id="auth-code"
-                  className="sf-input"
-                  value={weddingCode}
-                  onChange={(e) => setWeddingCode(e.target.value)}
-                  placeholder="AM-27DEC-400"
-                />
-              </div>
-            )}
-
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: mode === 'signup' ? '1fr 1fr' : '1fr',
-                gap: 12,
-              }}
-            >
-              <div className="sf-field">
-                <label className="sf-label" htmlFor="auth-email">
-                  Email
-                </label>
-                <input
-                  id="auth-email"
-                  type="email"
-                  className="sf-input"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder={role === 'planner' ? 'priya@utsav.in' : 'family@mehra.in'}
-                />
-              </div>
-
-              {mode === 'signup' && (
-                <div className="sf-field">
-                  <label className="sf-label" htmlFor="auth-phone">
-                    Phone
-                  </label>
-                  <input
-                    id="auth-phone"
-                    className="sf-input"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder="+91 98xxx xxxxx"
-                  />
-                </div>
-              )}
-            </div>
-
-            <div className="sf-field">
-              <label className="sf-label" htmlFor="auth-password">
-                Password
+          {role === 'family' && (
+            <div className="sf-field" style={{ marginBottom: 18 }}>
+              <label className="sf-label" htmlFor="auth-code">
+                Wedding code (from your planner)
               </label>
               <input
-                id="auth-password"
-                type="password"
+                id="auth-code"
                 className="sf-input"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••••"
+                value={weddingCode}
+                onChange={(e) => setWeddingCode(e.target.value)}
+                placeholder="AM-27DEC-400"
               />
             </div>
+          )}
 
-            <button
-              type="submit"
-              className="sf-btn sf-btn--primary sf-btn--lg sf-btn--block"
-              style={{ marginTop: 6 }}
+          {oidcAuth.error && (
+            <div
+              role="alert"
+              style={{
+                marginBottom: 16,
+                padding: '10px 14px',
+                borderRadius: 10,
+                background: 'var(--danger-bg)',
+                border: '1px solid #EBC0C0',
+                color: 'var(--danger)',
+                fontSize: 12.5,
+                lineHeight: 1.45,
+              }}
             >
-              {mode === 'signup'
-                ? 'Create account'
-                : role === 'planner'
-                ? 'Enter planner workspace'
-                : 'Enter family portal'}
-            </button>
-          </form>
+              Sign-in error: {oidcAuth.error.message}
+            </div>
+          )}
+
+          <button
+            type="button"
+            className="sf-btn sf-btn--primary sf-btn--lg sf-btn--block"
+            onClick={() => void handleCognitoSignIn()}
+            disabled={oidcAuth.isLoading}
+          >
+            {oidcAuth.isLoading ? (
+              <>
+                <Loader2 size={16} className="sf-spin" />
+                <span>Connecting...</span>
+              </>
+            ) : (
+              <>
+                <LogIn size={16} />
+                <span>
+                  {mode === 'signup'
+                    ? `Sign up as ${role === 'planner' ? 'planner' : 'family'}`
+                    : `Sign in as ${role === 'planner' ? 'planner' : 'family'}`}
+                </span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            className="sf-btn sf-btn--secondary sf-btn--block"
+            style={{ marginTop: 12 }}
+            onClick={handleLocalPreview}
+          >
+            Continue in local preview (demo only)
+          </button>
 
           <p
             style={{
@@ -325,22 +286,6 @@ export function AuthPage() {
               {mode === 'signup' ? 'Log in' : 'Sign up'}
             </button>
           </p>
-
-          <div
-            style={{
-              marginTop: 22,
-              padding: '10px 14px',
-              borderRadius: 10,
-              background: 'rgba(214, 163, 61, 0.12)',
-              border: '1px solid rgba(214, 163, 61, 0.35)',
-              fontSize: 11.5,
-              color: '#6E4C0E',
-              lineHeight: 1.45,
-            }}
-          >
-            <strong>Demo mode notice:</strong> Backend authentication is not implemented yet. This
-            sign-in uses a local mock session so you can explore both portals safely.
-          </div>
         </div>
       </div>
     </div>

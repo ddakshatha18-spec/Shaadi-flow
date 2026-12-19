@@ -3,6 +3,7 @@ import type {
   FamilyTodo,
   Guest,
   GuestCategory,
+  LateRsvpMemberDraft,
   SeatingAssignment,
   SeatingConstraint,
   Table,
@@ -11,9 +12,15 @@ import type {
   Wedding,
 } from '../types';
 
+/* ----------------------------------------------------------------
+   PLACEHOLDER / DEMO SEED DATA (no faker dependency)
+   Used ONLY when the FastAPI backend is unreachable or seating.db
+   has 0 guests. Single deterministic source of truth across pages.
+   ---------------------------------------------------------------- */
+
 /* --------------------------------------------
-   Helper: build 40-table ballroom layout (X/Z floor, Y height)
-   40 tables × 10 capacity = 400 guests
+   Taj Falaknuma Palace: 40 tables × 10 seats = 400 seats
+   X/Z floor plane, Y height
    -------------------------------------------- */
 function buildFalaknumaTables(): Table[] {
   const tables: Table[] = [];
@@ -25,27 +32,45 @@ function buildFalaknumaTables(): Table[] {
     for (let c = 0; c < cols; c++) {
       const id = `T${String(num).padStart(2, '0')}`;
       const isFrontRow = r === 0;
-      const isRightWallAc = c >= 6 && r >= 2;
-      const isWarmZone = r <= 1 && c <= 5;
-      const isAccessible = num <= 6 || num === 14 || num === 22;
+      const isEastAcVent = c >= 6 && r >= 2; // T23, T24, T31, T32, T39, T40
+      const isWarmZone = r <= 1 && c <= 5; // T01-T06, T09-T14
+      const isWheelchairAccessible =
+        num === 1 ||
+        num === 2 ||
+        num === 3 ||
+        num === 4 ||
+        num === 5 ||
+        num === 6 ||
+        num === 9 ||
+        num === 10 ||
+        num === 11 ||
+        num === 12;
 
       tables.push({
         id,
         number: num,
         label: `Table ${num}`,
         capacity: 10,
-        zone: isFrontRow ? 'VIP & Stage Front' : r <= 2 ? 'Center Ballroom' : 'Garden Courtyard Side',
+        zone: isFrontRow
+          ? 'VIP & Stage Front'
+          : isEastAcVent
+          ? 'East AC Vent Wing'
+          : isWarmZone
+          ? 'Warm Inner Ballroom'
+          : r <= 2
+          ? 'Center Ballroom'
+          : 'Garden Courtyard Side',
         position: {
           x: -17.5 + c * 5,
           y: 0,
           z: -8 + r * 5,
         },
         shape: 'round',
-        wheelchairAccessible: isAccessible,
-        hearingAccessible: isFrontRow || num === 7 || num === 8,
+        wheelchairAccessible: isWheelchairAccessible,
+        hearingAccessible: isFrontRow || num === 9 || num === 10,
         visionAccessible: isFrontRow,
         comfortable: isWarmZone,
-        draughty: isRightWallAc,
+        draughty: isEastAcVent,
         warmArea: isWarmZone,
         nearStage: isFrontRow,
       });
@@ -70,11 +95,11 @@ function buildGenericTables(count: number, capacity: number, prefixZone: string)
       zone: r === 0 ? 'Stage Front' : prefixZone,
       position: { x: -16 + c * 4.8, y: 0, z: -8 + r * 4.8 },
       shape: 'round',
-      wheelchairAccessible: num <= 4,
-      hearingAccessible: num <= 6,
-      visionAccessible: num <= 3,
+      wheelchairAccessible: num <= 6,
+      hearingAccessible: num <= 8,
+      visionAccessible: num <= 4,
       comfortable: r <= 1,
-      draughty: c === cols - 1,
+      draughty: c === cols - 1 && r >= 1,
       warmArea: r <= 1,
       nearStage: r === 0,
     });
@@ -92,13 +117,13 @@ export const INITIAL_VENUES: Venue[] = [
     totalCapacity: 400,
     tableCount: 40,
     defaultTableCapacity: 10,
-    accessibleTableCount: 8,
+    accessibleTableCount: 10,
     dimensions: { width: 44, depth: 30, height: 8 },
     floorPlanFileName: 'falaknuma-grand-ballroom-v3.pdf',
     environmentalNotes: [
-      'East wing (Tables 23–24, 31–32, 39–40) sits below overhead AC vents — cooler / light draught reported by venue manager.',
-      'Front & West zones (Tables 1–14) remain comfortably warm, suitable for senior guests.',
-      'Chandelier aisle runs centrally between columns 4 and 5 (X = 0).',
+      'East wing (Tables 23, 24, 31, 32, 39, 40) sits under overhead AC vents — cooler with noticeable draught.',
+      'Front & West inner zones (Tables 1–6, 9–14) remain comfortably warm for senior guests.',
+      'Central chandelier aisle runs vertically between columns 4 and 5.',
     ],
     accessibilityFeatures: [
       'Step-free ramp at main ballroom entrance (South-West)',
@@ -108,11 +133,11 @@ export const INITIAL_VENUES: Venue[] = [
     ],
     zones: [
       { id: 'z-stage', name: 'Mandap & Stage', type: 'stage', description: 'Raised main stage', position: { x: 0, y: 0.9, z: -13 }, size: { width: 18, depth: 4 } },
-      { id: 'z-vip', name: 'VIP & Family Front', type: 'vip', description: 'Close to stage, warm area', temperatureNote: 'Warm · 24°C', position: { x: -5, y: 0, z: -8 }, size: { width: 28, depth: 5 } },
-      { id: 'z-dining', name: 'Center Ballroom', type: 'dining', description: 'Main guest seating', temperatureNote: 'Mild · 22°C', position: { x: 0, y: 0, z: 0 }, size: { width: 38, depth: 12 } },
-      { id: 'z-ac', name: 'East AC Vent Corridor', type: 'ac_vent', description: 'Overhead vents — draught prone', temperatureNote: 'Cool · 19°C', position: { x: 15, y: 0, z: 6 }, size: { width: 10, depth: 14 } },
-      { id: 'z-entry', name: 'Grand Entry & Check-in', type: 'entry', description: 'QR desk & ramp', position: { x: -12, y: 0, z: 14 }, size: { width: 10, depth: 3 } },
-      { id: 'z-buffet', name: 'Royal Buffet Pavilion', type: 'buffet', description: 'Veg, Jain & Live counters', position: { x: 10, y: 0, z: 14 }, size: { width: 16, depth: 3 } },
+      { id: 'z-vip', name: 'Warm Senior & Family Zone', type: 'vip', description: 'Close to stage, warm area', temperatureNote: 'Warm · 24°C', position: { x: -5, y: 0, z: -5.5 }, size: { width: 28, depth: 10 } },
+      { id: 'z-dining', name: 'Center Ballroom', type: 'dining', description: 'Main guest seating', temperatureNote: 'Mild · 22°C', position: { x: 0, y: 0, z: 2 }, size: { width: 38, depth: 12 } },
+      { id: 'z-ac', name: 'East AC Vent Wing', type: 'ac_vent', description: 'Overhead vents — draught prone', temperatureNote: 'Cool · 19°C', position: { x: 15, y: 0, z: 6 }, size: { width: 10, depth: 14 } },
+      { id: 'z-entry', name: 'Grand Entrance', type: 'entry', description: 'Welcome desk & step-free ramp', position: { x: -12, y: 0, z: 14 }, size: { width: 10, depth: 3 } },
+      { id: 'z-buffet', name: 'Royal Buffet Pavilion', type: 'buffet', description: 'Veg, Jain, Vegan & Live counters', position: { x: 10, y: 0, z: 14 }, size: { width: 16, depth: 3 } },
     ],
     tables: buildFalaknumaTables(),
   },
@@ -151,11 +176,11 @@ export const INITIAL_VENUES: Venue[] = [
     totalCapacity: 350,
     tableCount: 35,
     defaultTableCapacity: 10,
-    accessibleTableCount: 7,
+    accessibleTableCount: 6,
     dimensions: { width: 42, depth: 28, height: 9 },
     floorPlanFileName: 'leela-pichola-terrace-v2.pdf',
     environmentalNotes: [
-      'Lake-facing edge (Tables 29–35) experiences cool evening breeze.',
+      'Lake-facing edge experiences cool evening breeze.',
       'Inner arcade tables are sheltered and warm.',
     ],
     accessibilityFeatures: [
@@ -171,6 +196,7 @@ export const INITIAL_VENUES: Venue[] = [
   },
 ];
 
+/* Aarav & Meera starts UNSOLVED & UNPUBLISHED with 0 check-ins (8 days before wedding) */
 export const INITIAL_WEDDINGS: Wedding[] = [
   {
     id: 'wed-aarav-meera',
@@ -183,19 +209,18 @@ export const INITIAL_WEDDINGS: Wedding[] = [
     dateLabel: '27 December',
     isoDate: '2026-12-27',
     guestCount: 400,
-    confirmedCount: 338,
-    pendingCount: 41,
-    declinedCount: 21,
-    seatedCount: 312,
-    checkedInCount: 186,
-    status: 'Active',
+    confirmedCount: 360,
+    pendingCount: 40,
+    declinedCount: 0,
+    seatedCount: 344,
+    checkedInCount: 0,
+    status: 'Finalizing',
     themeColor: 'burgundy',
     plannerName: 'Priya Sharma',
     companyName: 'Utsav Weddings & Events',
     plannerEmail: 'priya@utsavweddings.in',
     plannerPhone: '+91 98480 41290',
-    seatingPublished: true,
-    publishedAt: '22 Dec',
+    seatingPublished: false,
     daysUntil: 8,
   },
   {
@@ -214,7 +239,7 @@ export const INITIAL_WEDDINGS: Wedding[] = [
     declinedCount: 16,
     seatedCount: 140,
     checkedInCount: 0,
-    status: 'Finalizing',
+    status: 'Planning',
     themeColor: 'gold',
     plannerName: 'Priya Sharma',
     companyName: 'Utsav Weddings & Events',
@@ -250,56 +275,46 @@ export const INITIAL_WEDDINGS: Wedding[] = [
   },
 ];
 
-/* --------------------------------------------
-   Deterministic realistic Indian wedding guests (for fallback/mock preview)
-   -------------------------------------------- */
-const SAMPLE_NAMED_GUESTS: Array<{
-  name: string;
+/* ----------------------------------------------------------------
+   Deterministic 400-guest seed (EXACTLY 360 confirmed + 40 pending)
+   0 checked in (wedding is 8 days away)
+   Initial UNSOLVED problems deliberately included:
+     - Table 14 over-capacity: 12 seated / 10 seats
+     - Two uncles with mustSeparateFrom BOTH seated at Table 14
+     - 8 wheelchair guests: 4 placed at non-accessible tables (T22, T26, T29, T33)
+     - 8 seniors needing warm area: 4 placed at draughty AC tables (T24, T31, T32, T39)
+     - 16 confirmed guests left unseated (plus 40 pending RSVPs)
+   ---------------------------------------------------------------- */
+const FAMILY_BLUEPRINTS: Array<{
   familyId: string;
+  surname: string;
   category: GuestCategory;
-  ageGroup: Guest['ageGroup'];
-  accessibility: Guest['accessibility'];
-  dietary: Guest['dietary'];
-  rsvpStatus: Guest['rsvpStatus'];
-  checkedIn: boolean;
-  tableId: number | null;
-  seatNumber: number | null;
-  notes?: string;
-  mustSeparateFrom?: number[];
+  members: string[];
 }> = [
-  { name: 'Neha Kapoor', familyId: 'BRD-KAPOOR', category: "Bride's family", ageGroup: 'adult', accessibility: 'none', dietary: 'veg', rsvpStatus: 'confirmed', checkedIn: true, tableId: 7, seatNumber: 1, notes: 'Bride sister — close to stage' },
-  { name: 'Rajesh Kapoor', familyId: 'BRD-KAPOOR', category: "Bride's family", ageGroup: 'senior', accessibility: 'none', dietary: 'jain', rsvpStatus: 'confirmed', checkedIn: true, tableId: 7, seatNumber: 2, notes: 'Prefers warm area away from AC vents' },
-  { name: 'Sunita Kapoor', familyId: 'BRD-KAPOOR', category: "Bride's family", ageGroup: 'senior', accessibility: 'wheelchair', dietary: 'jain', rsvpStatus: 'confirmed', checkedIn: true, tableId: 1, seatNumber: 1, notes: 'Wheelchair access required' },
-  { name: 'Vikram Mehra', familyId: 'GRM-MEHRA', category: "Groom's family", ageGroup: 'adult', accessibility: 'none', dietary: 'non-veg', rsvpStatus: 'confirmed', checkedIn: true, tableId: 7, seatNumber: 3 },
-  { name: 'Kavita Mehra', familyId: 'GRM-MEHRA', category: "Groom's family", ageGroup: 'senior', accessibility: 'hearing', dietary: 'veg', rsvpStatus: 'confirmed', checkedIn: true, tableId: 2, seatNumber: 1, notes: 'Hearing loop preferred' },
-  { name: 'Arjun Mehra', familyId: 'GRM-MEHRA', category: "Groom's family", ageGroup: 'adult', accessibility: 'none', dietary: 'veg', rsvpStatus: 'confirmed', checkedIn: false, tableId: 7, seatNumber: 4 },
-  { name: 'Anita Reddy', familyId: 'BRD-REDDY', category: "Bride's family", ageGroup: 'adult', accessibility: 'none', dietary: 'veg', rsvpStatus: 'pending', checkedIn: false, tableId: null, seatNumber: null, notes: 'Late RSVP follow-up' },
-  { name: 'Dr. Srinivas Rao', familyId: 'VIP-RAO', category: 'VIP guests', ageGroup: 'senior', accessibility: 'wheelchair', dietary: 'veg', rsvpStatus: 'confirmed', checkedIn: true, tableId: 22, seatNumber: 1, notes: 'Wheelchair — move closer to front stage' },
-  { name: 'Meenakshi Iyer', familyId: 'BRD-IYER', category: "Bride's family", ageGroup: 'senior', accessibility: 'none', dietary: 'jain', rsvpStatus: 'confirmed', checkedIn: false, tableId: 3, seatNumber: 2, notes: 'Avoid draughts' },
-  { name: 'Siddharth Nair', familyId: 'FRD-NAIR', category: 'Friends', ageGroup: 'adult', accessibility: 'none', dietary: 'non-veg', rsvpStatus: 'confirmed', checkedIn: true, tableId: 14, seatNumber: 1, mustSeparateFrom: [11] },
-  { name: 'Devika Malhotra', familyId: 'COL-MALHOTRA', category: 'Colleagues', ageGroup: 'adult', accessibility: 'none', dietary: 'vegan', rsvpStatus: 'confirmed', checkedIn: true, tableId: 14, seatNumber: 2, notes: 'Requested separation from Siddharth Nair', mustSeparateFrom: [10] },
-  { name: 'Karan Verma', familyId: 'GRM-VERMA', category: "Groom's family", ageGroup: 'adult', accessibility: 'none', dietary: 'non-veg', rsvpStatus: 'confirmed', checkedIn: false, tableId: 14, seatNumber: 3 },
-  { name: 'Ananya Deshmukh', familyId: 'FRD-DESHMUKH', category: 'Friends', ageGroup: 'adult', accessibility: 'none', dietary: 'veg', rsvpStatus: 'confirmed', checkedIn: true, tableId: 14, seatNumber: 4 },
-  { name: 'Harshvardhan Joshi', familyId: 'VIP-JOSHI', category: 'VIP guests', ageGroup: 'senior', accessibility: 'none', dietary: 'jain', rsvpStatus: 'confirmed', checkedIn: true, tableId: 4, seatNumber: 1, notes: 'Minister’s office — VIP aisle seat' },
-  { name: 'Priyanka Kulkarni', familyId: 'COL-KULKARNI', category: 'Colleagues', ageGroup: 'adult', accessibility: 'none', dietary: 'veg', rsvpStatus: 'declined', checkedIn: false, tableId: null, seatNumber: null, notes: 'Out of station' },
-  { name: 'Raghav Sharma', familyId: 'BRD-SHARMA', category: "Bride's family", ageGroup: 'adult', accessibility: 'none', dietary: 'veg', rsvpStatus: 'pending', checkedIn: false, tableId: null, seatNumber: null, notes: 'Confirming travel from Delhi (+4)' },
-  { name: 'Pooja Bhatia', familyId: 'FRD-BHATIA', category: 'Friends', ageGroup: 'adult', accessibility: 'vision', dietary: 'veg', rsvpStatus: 'confirmed', checkedIn: true, tableId: 5, seatNumber: 2, notes: 'Low vision — well-lit front area' },
-  { name: 'Nikhil Bansal', familyId: 'COL-BANSAL', category: 'Colleagues', ageGroup: 'adult', accessibility: 'none', dietary: 'non-veg', rsvpStatus: 'confirmed', checkedIn: false, tableId: 14, seatNumber: 5 },
-  { name: 'Aarti Choudhary', familyId: 'GRM-CHOUDHARY', category: "Groom's family", ageGroup: 'child', accessibility: 'none', dietary: 'veg', rsvpStatus: 'confirmed', checkedIn: true, tableId: 14, seatNumber: 6 },
-  { name: 'Manish Tiwari', familyId: 'FRD-TIWARI', category: 'Friends', ageGroup: 'adult', accessibility: 'none', dietary: 'non-veg', rsvpStatus: 'confirmed', checkedIn: false, tableId: 14, seatNumber: 7 },
+  { familyId: 'BRD-KAPOOR', surname: 'Kapoor', category: "Bride's family", members: ['Neha', 'Rajesh', 'Sunita', 'Rohan'] },
+  { familyId: 'GRM-MEHRA', surname: 'Mehra', category: "Groom's family", members: ['Vikram', 'Kavita', 'Arjun', 'Anjali'] },
+  { familyId: 'VIP-RAO', surname: 'Rao', category: 'VIP guests', members: ['Dr. Srinivas', 'Lakshmi', 'Karthik', 'Divya'] },
+  { familyId: 'BRD-GUPTA', surname: 'Gupta', category: "Bride's family", members: ['Ramesh', 'Mahesh', 'Savita', 'Deepak'] },
+  { familyId: 'GRM-VERMA', surname: 'Verma', category: "Groom's family", members: ['Karan', 'Meera', 'Suresh', 'Rekha'] },
+  { familyId: 'BRD-IYER', surname: 'Iyer', category: "Bride's family", members: ['Meenakshi', 'Subramanian', 'Vidya', 'Pranav'] },
+  { familyId: 'VIP-JOSHI', surname: 'Joshi', category: 'VIP guests', members: ['Harshvardhan', 'Nandini', 'Aditya', 'Ritu'] },
+  { familyId: 'FRD-NAIR', surname: 'Nair', category: 'Friends', members: ['Siddharth', 'Shreya', 'Vivek', 'Pooja'] },
+  { familyId: 'COL-MALHOTRA', surname: 'Malhotra', category: 'Colleagues', members: ['Devika', 'Nikhil', 'Sonal', 'Gaurav'] },
+  { familyId: 'BRD-REDDY', surname: 'Reddy', category: "Bride's family", members: ['Anita', 'Sagar', 'Swati', 'Mohit'] },
 ];
 
-const FIRST_NAMES = [
-  'Aarohi', 'Aditya', 'Akhil', 'Alka', 'Amit', 'Anjali', 'Deepak', 'Divya', 'Gaurav', 'Geeta',
-  'Ishan', 'Jaya', 'Komal', 'Kunal', 'Lakshmi', 'Madhav', 'Maya', 'Mohit', 'Nandini', 'Naveen',
-  'Pallavi', 'Pranav', 'Radhika', 'Rahul', 'Rekha', 'Ritu', 'Rohit', 'Sagar', 'Sanjay', 'Shalini',
-  'Shreya', 'Sonal', 'Suresh', 'Swati', 'Tanvi', 'Uday', 'Varun', 'Vidya', 'Vivek', 'Yash',
+const EXTRA_FIRST = [
+  'Aarohi', 'Akhil', 'Alka', 'Amit', 'Ananya', 'Aarti', 'Bhavna', 'Chetan', 'Dinesh', 'Esha',
+  'Farhan', 'Geeta', 'Harish', 'Ishan', 'Jaya', 'Komal', 'Kunal', 'Madhav', 'Manish', 'Maya',
+  'Naveen', 'Pallavi', 'Parth', 'Payal', 'Radhika', 'Rahul', 'Rajiv', 'Riya', 'Rohit', 'Sanjay',
+  'Shalini', 'Shivani', 'Sneha', 'Tanvi', 'Tarun', 'Uday', 'Varun', 'Vishal', 'Yash', 'Zoya',
 ];
 
-const SURNAMES = [
-  'Agarwal', 'Bhat', 'Chatterjee', 'Chawla', 'Dixit', 'Garg', 'Gupta', 'Hegde', 'Jain', 'Khanna',
-  'Menon', 'Mishra', 'Mukherjee', 'Nambiar', 'Patel', 'Pillai', 'Rathore', 'Saxena', 'Sen', 'Shetty',
-  'Singhania', 'Sood', 'Trivedi', 'Vyas',
+const EXTRA_SURNAMES = [
+  'Agarwal', 'Bansal', 'Bhat', 'Bhatia', 'Chatterjee', 'Chawla', 'Choudhary', 'Deshmukh',
+  'Dixit', 'Garg', 'Hegde', 'Jain', 'Khanna', 'Kulkarni', 'Menon', 'Mishra', 'Mukherjee',
+  'Nambiar', 'Patel', 'Pillai', 'Rathore', 'Saxena', 'Sen', 'Shetty', 'Singhania', 'Sood',
+  'Tiwari', 'Trivedi', 'Vyas', 'Walia',
 ];
 
 const CATEGORIES: GuestCategory[] = [
@@ -310,42 +325,94 @@ const CATEGORIES: GuestCategory[] = [
   'VIP guests',
 ];
 
-export function buildMockGuests(totalCount = 60): Guest[] {
-  const guests: Guest[] = SAMPLE_NAMED_GUESTS.map((g, idx) => ({
-    id: idx + 1,
-    name: g.name,
-    email: `${g.name.toLowerCase().replace(/[^a-z]+/g, '.')}@example.in`,
-    phone: `+91 98${String(10000000 + idx * 123457).slice(0, 8)}`,
-    familyId: g.familyId,
-    category: g.category,
-    ageGroup: g.ageGroup,
-    accessibility: g.accessibility,
-    comfortPref: g.ageGroup === 'senior' ? 'front' : 'any',
-    dietary: g.dietary,
-    rsvpStatus: g.rsvpStatus,
-    checkedIn: g.checkedIn,
-    tableId: g.tableId,
-    seatNumber: g.seatNumber,
-    notes: g.notes ?? null,
-    mustSeparateFrom: g.mustSeparateFrom,
-    prefersWarmArea: g.ageGroup === 'senior',
-    createdAt: '2026-12-10T10:00:00Z',
-    source: 'mock',
-  }));
+export const LATE_RSVP_DEMO_FAMILY: {
+  familyName: string;
+  members: LateRsvpMemberDraft[];
+} = {
+  familyName: 'Sharma Family (Late RSVP)',
+  members: [
+    {
+      id: 'demo-lr-1',
+      name: 'Raghav Sharma',
+      email: 'raghav.sharma.late@example.in',
+      phone: '+91 98110 44201',
+      ageGroup: 'adult',
+      accessibility: 'none',
+      comfortPref: 'front',
+      dietary: 'veg',
+      notes: 'Arriving from Delhi on wedding morning',
+    },
+    {
+      id: 'demo-lr-2',
+      name: 'Priya Sharma (Guest)',
+      email: 'priya.sharma.late@example.in',
+      phone: '+91 98110 44202',
+      ageGroup: 'adult',
+      accessibility: 'none',
+      comfortPref: 'front',
+      dietary: 'jain',
+      notes: 'Keep with Sharma family',
+    },
+    {
+      id: 'demo-lr-3',
+      name: 'Om Prakash Sharma',
+      email: 'om.sharma.late@example.in',
+      phone: '+91 98110 44203',
+      ageGroup: 'senior',
+      accessibility: 'wheelchair',
+      comfortPref: 'front',
+      dietary: 'jain',
+      notes: 'Needs accessible warm table away from AC vents',
+    },
+    {
+      id: 'demo-lr-4',
+      name: 'Kabir Sharma',
+      email: 'kabir.sharma.late@example.in',
+      phone: '+91 98110 44204',
+      ageGroup: 'child',
+      accessibility: 'none',
+      comfortPref: 'front',
+      dietary: 'veg',
+      notes: 'High chair not needed',
+    },
+  ],
+};
 
-  // Deliberately over-fill Table 14 to match the planner dashboard alert ("Table 14 over capacity")
-  const tableOccupancy = new Map<number, number>();
-  guests.forEach((g) => {
-    if (g.tableId) {
-      tableOccupancy.set(g.tableId, (tableOccupancy.get(g.tableId) ?? 0) + 1);
+function buildDeterministic400Guests(): Guest[] {
+  const guests: Guest[] = [];
+  let id = 1;
+
+  // 1. Seed named families (40 guests)
+  for (const fam of FAMILY_BLUEPRINTS) {
+    for (const first of fam.members) {
+      const fullName = `${first} ${fam.surname}`;
+      guests.push({
+        id,
+        name: fullName,
+        email: `${first.toLowerCase().replace(/[^a-z]+/g, '')}.${fam.surname.toLowerCase()}.${id}@example.in`,
+        phone: `+91 98${String(10000000 + id * 179423).slice(0, 8)}`,
+        familyId: fam.familyId,
+        category: fam.category,
+        ageGroup: 'adult',
+        accessibility: 'none',
+        comfortPref: 'any',
+        dietary: id % 4 === 0 ? 'jain' : id % 5 === 0 ? 'non-veg' : id % 15 === 0 ? 'vegan' : 'veg',
+        rsvpStatus: 'confirmed',
+        checkedIn: false, // wedding is 8 days away
+        tableId: null,
+        seatNumber: null,
+        notes: null,
+        createdAt: '2026-12-10T10:00:00Z',
+        source: 'mock',
+      });
+      id++;
     }
-  });
+  }
 
-  for (let i = guests.length; i < totalCount; i++) {
-    const id = i + 1;
-    const first = FIRST_NAMES[i % FIRST_NAMES.length];
-    const last = SURNAMES[(i * 3) % SURNAMES.length];
-    const category = CATEGORIES[i % CATEGORIES.length];
+  // 2. Remaining 360 guests in clean 4-person families (90 families × 4 = 360 → total 400)
+  for (let f = 0; f < 90; f++) {
+    const surname = EXTRA_SURNAMES[f % EXTRA_SURNAMES.length];
+    const category = CATEGORIES[f % CATEGORIES.length];
     const prefix =
       category === "Bride's family"
         ? 'BRD'
@@ -356,57 +423,143 @@ export function buildMockGuests(totalCount = 60): Guest[] {
         : category === 'Colleagues'
         ? 'COL'
         : 'VIP';
-    const familyId = `${prefix}-${last.toUpperCase()}`;
+    const familyId = `${prefix}-${surname.toUpperCase()}-${String(f + 1).padStart(2, '0')}`;
 
-    const rsvpStatus: Guest['rsvpStatus'] =
-      i % 13 === 0 ? 'declined' : i % 7 === 0 ? 'pending' : 'confirmed';
-
-    let tableId: number | null = null;
-    let seatNumber: number | null = null;
-    if (rsvpStatus === 'confirmed') {
-      if (i < 25) {
-        tableId = 14; // intentionally push T14 to 12/10 for realistic demo alert
-      } else {
-        tableId = ((i - 20) % 38) + 1;
-        if (tableId === 14) tableId = 15;
-      }
-      const nextSeat = (tableOccupancy.get(tableId) ?? 0) + 1;
-      tableOccupancy.set(tableId, nextSeat);
-      seatNumber = nextSeat;
+    for (let m = 0; m < 4; m++) {
+      const first = EXTRA_FIRST[(f * 4 + m) % EXTRA_FIRST.length];
+      guests.push({
+        id,
+        name: `${first} ${surname}`,
+        email: `${first.toLowerCase()}.${surname.toLowerCase()}.${id}@example.in`,
+        phone: `+91 97${String(10000000 + id * 234569).slice(0, 8)}`,
+        familyId,
+        category,
+        ageGroup: 'adult',
+        accessibility: 'none',
+        comfortPref: 'any',
+        dietary: id % 6 === 0 ? 'jain' : id % 3 === 0 ? 'non-veg' : id % 14 === 0 ? 'vegan' : 'veg',
+        rsvpStatus: 'confirmed',
+        checkedIn: false,
+        tableId: null,
+        seatNumber: null,
+        notes: null,
+        createdAt: '2026-12-12T09:00:00Z',
+        source: 'mock',
+      });
+      id++;
     }
+  }
 
-    const ageGroup: Guest['ageGroup'] =
-      i % 6 === 0 ? 'senior' : i % 11 === 0 ? 'child' : 'adult';
-    const accessibility: Guest['accessibility'] =
-      i % 19 === 0 ? 'wheelchair' : i % 29 === 0 ? 'hearing' : 'none';
-    const dietary: Guest['dietary'] =
-      i % 4 === 0 ? 'jain' : i % 5 === 0 ? 'non-veg' : i % 12 === 0 ? 'vegan' : 'veg';
+  // 3. Mark EXACTLY 40 pending RSVPs (IDs 37–40 Reddy family + IDs 365–400 last 9 families)
+  const pendingIds = new Set<number>([37, 38, 39, 40]);
+  for (let p = 365; p <= 400; p++) pendingIds.add(p);
+  guests.forEach((g) => {
+    if (pendingIds.has(g.id)) {
+      g.rsvpStatus = 'pending';
+      g.notes = 'Awaiting final RSVP confirmation';
+    }
+  });
 
-    guests.push({
-      id,
-      name: `${first} ${last}`,
-      email: `${first.toLowerCase()}.${last.toLowerCase()}${id}@example.in`,
-      phone: `+91 97${String(10000000 + id * 314159).slice(0, 8)}`,
-      familyId,
-      category,
-      ageGroup,
-      accessibility,
-      comfortPref: ageGroup === 'senior' ? 'front' : 'any',
-      dietary,
-      rsvpStatus,
-      checkedIn: rsvpStatus === 'confirmed' && i % 2 === 0,
-      tableId,
-      seatNumber,
-      notes:
-        accessibility === 'wheelchair'
-          ? 'Requires step-free accessible table'
-          : ageGroup === 'senior'
-          ? 'Prefers warmer area away from AC vents'
-          : null,
-      prefersWarmArea: ageGroup === 'senior',
-      createdAt: '2026-12-12T08:30:00Z',
-      source: 'mock',
-    });
+  // 4. Special accessibility & comfort requirements
+  // 8 Wheelchair guests
+  const wheelchairIds = [3, 9, 19, 25, 41, 61, 81, 101]; // includes Sunita Kapoor (3) & Dr. Srinivas Rao (9)
+  wheelchairIds.forEach((gid) => {
+    const g = guests[gid - 1];
+    g.accessibility = 'wheelchair';
+    g.comfortPref = 'front';
+    g.notes = 'Requires wheelchair-accessible table';
+  });
+
+  // 8 Seniors who need warm tables away from AC vents
+  const seniorWarmIds = [2, 6, 17, 21, 51, 71, 91, 111]; // Rajesh Kapoor, Kavita Mehra, etc.
+  seniorWarmIds.forEach((gid) => {
+    const g = guests[gid - 1];
+    g.ageGroup = 'senior';
+    g.comfortPref = 'front';
+    g.prefersWarmArea = true;
+    g.notes = g.notes || 'Prefers warm area away from AC vents';
+  });
+
+  // 2 hearing-assisted seniors & a few children
+  guests[5].accessibility = 'hearing';
+  guests[110].accessibility = 'hearing';
+  [44, 52, 68, 76, 88, 96].forEach((gid) => {
+    guests[gid - 1].ageGroup = 'child';
+  });
+
+  // Two uncles who must NOT sit together (demo-data only — backend has no relationship field)
+  // ID 13 = Ramesh Gupta, ID 14 = Mahesh Gupta
+  guests[12].mustSeparateFrom = [14];
+  guests[12].notes = 'Must be seated separately from Mahesh Gupta';
+  guests[13].mustSeparateFrom = [13];
+  guests[13].notes = 'Must be seated separately from Ramesh Gupta';
+
+  // 5. Assign initial UNSOLVED draft seating (with deliberate, visible, consistent issues):
+  // - 360 confirmed guests total
+  // - Leave 16 confirmed guests UNSEATED (IDs 349..364)
+  // - Seat remaining 344 confirmed guests across 40 tables
+  const seatCounter = new Map<number, number>();
+  const seatAt = (guest: Guest, tableNum: number) => {
+    const next = (seatCounter.get(tableNum) ?? 0) + 1;
+    seatCounter.set(tableNum, next);
+    guest.tableId = tableNum;
+    guest.seatNumber = next;
+  };
+
+  // Deliberate initial conflicts:
+  // (a) Table 14 over capacity (12 guests / 10 seats) + BOTH separated uncles Ramesh (13) & Mahesh (14)
+  const table14Ids = [13, 14, 29, 30, 31, 32, 33, 34, 35, 36, 45, 46];
+  table14Ids.forEach((gid) => seatAt(guests[gid - 1], 14));
+
+  // (b) 4 wheelchair guests placed at NON-accessible tables (T22, T26, T29, T33)
+  seatAt(guests[9 - 1], 22); // Dr. Srinivas Rao at non-accessible T22
+  seatAt(guests[41 - 1], 26);
+  seatAt(guests[61 - 1], 29);
+  seatAt(guests[81 - 1], 33);
+
+  // (c) 4 seniors placed at DRAUGHTY AC vent tables (T24, T31, T32, T39)
+  seatAt(guests[51 - 1], 24);
+  seatAt(guests[71 - 1], 31);
+  seatAt(guests[91 - 1], 32);
+  seatAt(guests[111 - 1], 39);
+
+  // (d) 4 wheelchair guests on valid accessible front tables (T01, T02, T03, T04)
+  seatAt(guests[3 - 1], 1);
+  seatAt(guests[19 - 1], 2);
+  seatAt(guests[25 - 1], 3);
+  seatAt(guests[101 - 1], 4);
+
+  // (e) Fill remaining confirmed seated guests evenly (skipping pending, skipping 349..364 unseated, skipping T14)
+  const unseatedConfirmed = new Set<number>();
+  for (let u = 349; u <= 364; u++) unseatedConfirmed.add(u);
+
+  const fillableTables: number[] = [];
+  for (let t = 1; t <= 40; t++) {
+    if (t !== 14) fillableTables.push(t);
+  }
+
+  let tableCursor = 0;
+  for (const g of guests) {
+    if (g.rsvpStatus !== 'confirmed') continue;
+    if (g.tableId !== null) continue;
+    if (unseatedConfirmed.has(g.id)) continue;
+
+    // Advance until we find a table with remaining capacity (<= 10)
+    let placed = false;
+    for (let tries = 0; tries < fillableTables.length; tries++) {
+      const candidate = fillableTables[(tableCursor + tries) % fillableTables.length];
+      if ((seatCounter.get(candidate) ?? 0) < 10) {
+        seatAt(g, candidate);
+        tableCursor = (tableCursor + tries) % fillableTables.length;
+        // Move to next table every few guests so families cluster somewhat naturally
+        if ((seatCounter.get(candidate) ?? 0) >= 9) {
+          tableCursor = (tableCursor + 1) % fillableTables.length;
+        }
+        placed = true;
+        break;
+      }
+    }
+    if (!placed) break;
   }
 
   return guests;
@@ -440,7 +593,6 @@ export function computeConstraints(
     byTable.set(a.tableId, arr);
   });
 
-  // 1. Over capacity
   byTable.forEach((list, tid) => {
     const table = tableMap.get(tid);
     if (table && list.length > table.capacity) {
@@ -449,44 +601,42 @@ export function computeConstraints(
         type: 'over_capacity',
         severity: 'high',
         title: `${table.label} over capacity`,
-        detail: `${list.length} guests assigned, ${table.capacity} seats available`,
+        detail: `${list.length} guests seated, ${table.capacity} seats available`,
         tableId: tid,
         guestIds: list.map((x) => x.guestId),
       });
     }
   });
 
-  // 2. Accessibility & far from stage
   const guestById = new Map(guests.map((g) => [g.id, g]));
   assignments.forEach((a) => {
     const g = guestById.get(a.guestId);
     const t = tableMap.get(a.tableId);
     if (!g || !t) return;
-    if (g.accessibility === 'wheelchair' && (!t.wheelchairAccessible || t.number >= 20)) {
+    if (g.accessibility === 'wheelchair' && !t.wheelchairAccessible) {
       alerts.push({
         id: `acc-${g.id}`,
         type: 'accessibility',
         severity: 'high',
-        title: 'Accessibility placement',
-        detail: `${g.name} (wheelchair) at ${t.label} — move closer to front stage`,
+        title: 'Accessibility needed',
+        detail: `${g.name} (wheelchair) at ${t.label}`,
         tableId: t.id,
         guestIds: [g.id],
       });
     }
-    if (g.ageGroup === 'senior' && t.draughty) {
+    if (g.ageGroup === 'senior' && g.prefersWarmArea && t.draughty) {
       alerts.push({
         id: `dr-${g.id}`,
         type: 'draught',
         severity: 'medium',
-        title: 'AC vent draught alert',
-        detail: `${g.name} (senior) seated near AC vent at ${t.label}`,
+        title: 'Senior near AC vent',
+        detail: `${g.name} seated at draughty ${t.label}`,
         tableId: t.id,
         guestIds: [g.id],
       });
     }
   });
 
-  // 3. Separation conflicts
   const seenPairs = new Set<string>();
   guests.forEach((g) => {
     (g.mustSeparateFrom ?? []).forEach((otherId) => {
@@ -500,37 +650,23 @@ export function computeConstraints(
         id: `sep-${key}`,
         type: 'separation',
         severity: 'high',
-        title: 'Separation conflict',
-        detail: `${g.name} and ${other.name} are both at Table ${g.tableId}`,
+        title: 'Keep apart conflict',
+        detail: `${g.name} & ${other.name} both at Table ${g.tableId}`,
         tableId: tid,
         guestIds: [g.id, otherId],
       });
     });
   });
 
-  // 4. Late / unassigned confirmed RSVPs
-  const unassigned = guests.filter((g) => g.rsvpStatus === 'confirmed' && g.tableId === null);
-  const pending = guests.filter((g) => g.rsvpStatus === 'pending');
-  if (unassigned.length > 0 || pending.length > 0) {
-    alerts.push({
-      id: 'late-rsvps',
-      type: 'late_rsvp',
-      severity: 'low',
-      title: `${pending.length} pending RSVPs`,
-      detail: `${unassigned.length} confirmed guests still awaiting table assignment`,
-    });
-  }
-
   return alerts;
 }
 
 export const INITIAL_ACTIVITIES: ActivityItem[] = [
-  { id: 'act-1', weddingId: 'wed-aarav-meera', text: 'Priya moved Mehra family to Table 7', timeAgo: '2m', actor: 'Priya Sharma' },
-  { id: 'act-2', weddingId: 'wed-aarav-meera', text: 'CSV import preview: 38 guests staged', timeAgo: '14m', actor: 'Priya Sharma' },
-  { id: 'act-3', weddingId: 'wed-aarav-meera', text: 'Marked Sunita Kapoor as wheelchair accessible', timeAgo: '42m', actor: 'Mehra family' },
-  { id: 'act-4', weddingId: 'wed-rohan-ishita', text: 'Uploaded City Palace Darbar layout', timeAgo: '2h', actor: 'Ankit Joshi' },
-  { id: 'act-5', weddingId: 'wed-aarav-meera', text: 'Rajesh Kapoor marked Jain dietary preference', timeAgo: '3h', actor: 'Priya Sharma' },
-  { id: 'act-6', weddingId: 'wed-kabir-anya', text: 'Sent family invitation code KA-22JAN-350', timeAgo: '1d', actor: 'Priya Sharma' },
+  { id: 'act-1', weddingId: 'wed-aarav-meera', text: 'Imported 400 guests across 100 families', timeAgo: '2h', actor: 'Priya Sharma' },
+  { id: 'act-2', weddingId: 'wed-aarav-meera', text: 'Marked Sunita Kapoor & Dr. Rao as wheelchair accessible', timeAgo: '4h', actor: 'Mehra family' },
+  { id: 'act-3', weddingId: 'wed-aarav-meera', text: 'Noted East AC vent draught zone (Tables 23–24, 31–32, 39–40)', timeAgo: '1d', actor: 'Priya Sharma' },
+  { id: 'act-4', weddingId: 'wed-rohan-ishita', text: 'Added City Palace Darbar Courtyard layout', timeAgo: '2d', actor: 'Ankit Joshi' },
+  { id: 'act-5', weddingId: 'wed-kabir-anya', text: 'Shared family wedding code KA-22JAN-350', timeAgo: '3d', actor: 'Priya Sharma' },
 ];
 
 export const INITIAL_TEAM: TeamMember[] = [
@@ -542,9 +678,9 @@ export const INITIAL_TEAM: TeamMember[] = [
 
 export const INITIAL_FAMILY_TODOS: FamilyTodo[] = [
   { id: 'ft-1', label: 'Share guest list', completed: true },
-  { id: 'ft-2', label: 'Confirm dietary needs', completed: true },
-  { id: 'ft-3', label: 'Chase 41 pending RSVPs', completed: false },
-  { id: 'ft-4', label: 'Review seating with Priya', completed: false },
+  { id: 'ft-2', label: 'Confirm dietary & access needs', completed: true },
+  { id: 'ft-3', label: 'Follow up pending RSVPs', completed: false },
+  { id: 'ft-4', label: 'Review final seating with Priya', completed: false },
 ];
 
-export const MOCK_GUESTS_SEED: Guest[] = buildMockGuests(64);
+export const MOCK_GUESTS_SEED: Guest[] = buildDeterministic400Guests();

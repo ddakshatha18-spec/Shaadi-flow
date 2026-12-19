@@ -23,6 +23,15 @@ function inferCategory(familyId: string | null, index = 0): GuestCategory {
   return cats[index % cats.length];
 }
 
+function parseTableNumber(raw: string | number | null | undefined): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null;
+  const digits = raw.replace(/\D/g, '');
+  if (!digits) return null;
+  const parsed = parseInt(digits, 10);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 export function mapBackendGuest(g: BackendGuest, index = 0): Guest {
   const rsvp: RsvpStatus =
     g.rsvp_status === 'confirmed' || g.rsvp_status === 'declined' ? g.rsvp_status : 'pending';
@@ -57,7 +66,7 @@ export function mapBackendGuest(g: BackendGuest, index = 0): Guest {
     dietary,
     rsvpStatus: rsvp,
     checkedIn: Boolean(g.checked_in),
-    tableId: g.table_id,
+    tableId: parseTableNumber(g.table_id),
     seatNumber: g.seat_number,
     notes: g.notes,
     prefersWarmArea: age === 'senior',

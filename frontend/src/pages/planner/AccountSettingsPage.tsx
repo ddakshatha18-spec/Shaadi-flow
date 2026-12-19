@@ -1,11 +1,14 @@
 import React, { useState } from 'react';
 import { Server } from 'lucide-react';
 import { useAppState } from '../../hooks/useAppState';
+import { useDevMode } from '../../utils/devMode';
 import { API_BASE_URL } from '../../api/client';
 import { DataSourcePill } from '../../components/DataSourcePill';
 
 export function AccountSettingsPage() {
   const { user, updateProfile, backendOnline } = useAppState();
+  const isDev = useDevMode();
+
   const [name, setName] = useState(user?.name || 'Priya Sharma');
   const [email, setEmail] = useState(user?.email || 'priya@utsavweddings.in');
   const [phone, setPhone] = useState(user?.phone || '+91 98480 41290');
@@ -30,8 +33,12 @@ export function AccountSettingsPage() {
         </div>
       </header>
 
-      <div className="sf-grid-main-side">
-        <form className="sf-card" onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div className={isDev ? 'sf-grid-main-side' : ''}>
+        <form
+          className="sf-card"
+          onSubmit={handleSave}
+          style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 740 }}
+        >
           <h2 style={{ fontSize: 21, color: 'var(--plum)' }}>Planner profile</h2>
           <div className="sf-grid-2" style={{ gap: 14 }}>
             <div className="sf-field">
@@ -71,30 +78,26 @@ export function AccountSettingsPage() {
           </div>
         </form>
 
-        <div className="sf-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <h2 style={{ fontSize: 20, color: 'var(--plum)', display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Server size={17} color="#781D3B" />
-            Backend connection
-          </h2>
-          <DataSourcePill showRefresh />
-          <div style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.55 }}>
-            <div>
-              <strong>VITE_API_BASE_URL:</strong>{' '}
-              <code style={{ background: 'var(--ivory)', padding: '2px 6px', borderRadius: 6 }}>
-                {API_BASE_URL}
-              </code>
-            </div>
-            <div style={{ marginTop: 8 }}>
-              Status: <strong>{backendOnline ? 'Reachable' : 'Not reachable (preview mode active)'}</strong>
-            </div>
-            <div style={{ marginTop: 8 }}>
-              Connected routes: <code>GET /guests</code>, <code>GET /guests/:id</code>,{' '}
-              <code>PATCH /guests/:id</code>, <code>POST /guests/:id/rsvp?status=...</code>,{' '}
-              <code>POST /guests/:id/checkin</code>, <code>GET /seating</code>,{' '}
-              <code>GET /seating/stats</code>.
+        {isDev && (
+          <div className="sf-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <h2 style={{ fontSize: 20, color: 'var(--plum)', display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Server size={17} color="#781D3B" />
+              Developer diagnostics
+            </h2>
+            <DataSourcePill showRefresh />
+            <div style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.55 }}>
+              <div>
+                <strong>API Base:</strong>{' '}
+                <code style={{ background: 'var(--ivory)', padding: '2px 6px', borderRadius: 6 }}>
+                  {API_BASE_URL}
+                </code>
+              </div>
+              <div style={{ marginTop: 8 }}>
+                Status: <strong>{backendOnline ? 'Reachable' : 'Offline (demo data)'}</strong>
+              </div>
             </div>
           </div>
-        </div>
+        )}
       </div>
     </div>
   );
