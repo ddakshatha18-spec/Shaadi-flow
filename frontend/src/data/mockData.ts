@@ -11,74 +11,13 @@ import type {
   Venue,
   Wedding,
 } from '../types';
+import { HICC_HALL3 } from './hicc';
 
 /* ----------------------------------------------------------------
    PLACEHOLDER / DEMO SEED DATA (no faker dependency)
    Used ONLY when the FastAPI backend is unreachable or seating.db
    has 0 guests. Single deterministic source of truth across pages.
    ---------------------------------------------------------------- */
-
-/* --------------------------------------------
-   Taj Falaknuma Palace: 40 tables × 10 seats = 400 seats
-   X/Z floor plane, Y height
-   -------------------------------------------- */
-function buildFalaknumaTables(): Table[] {
-  const tables: Table[] = [];
-  const cols = 8;
-  const rows = 5;
-  let num = 1;
-
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const id = `T${String(num).padStart(2, '0')}`;
-      const isFrontRow = r === 0;
-      const isEastAcVent = c >= 6 && r >= 2; // T23, T24, T31, T32, T39, T40
-      const isWarmZone = r <= 1 && c <= 5; // T01-T06, T09-T14
-      const isWheelchairAccessible =
-        num === 1 ||
-        num === 2 ||
-        num === 3 ||
-        num === 4 ||
-        num === 5 ||
-        num === 6 ||
-        num === 9 ||
-        num === 10 ||
-        num === 11 ||
-        num === 12;
-
-      tables.push({
-        id,
-        number: num,
-        label: `Table ${num}`,
-        capacity: 10,
-        zone: isFrontRow
-          ? 'VIP & Stage Front'
-          : isEastAcVent
-          ? 'East AC Vent Wing'
-          : isWarmZone
-          ? 'Warm Inner Ballroom'
-          : r <= 2
-          ? 'Center Ballroom'
-          : 'Garden Courtyard Side',
-        position: {
-          x: -17.5 + c * 5,
-          y: 0,
-          z: -8 + r * 5,
-        },
-        shape: 'round',
-        wheelchairAccessible: isWheelchairAccessible,
-        hearingAccessible: isFrontRow || num === 9 || num === 10,
-        visionAccessible: isFrontRow,
-        comfortable: isWarmZone,
-        draughty: isEastAcVent,
-        warmArea: isWarmZone,
-        nearStage: isFrontRow,
-      });
-      num++;
-    }
-  }
-  return tables;
-}
 
 function buildGenericTables(count: number, capacity: number, prefixZone: string): Table[] {
   const cols = Math.min(8, Math.ceil(Math.sqrt(count * 1.4)));
@@ -108,39 +47,7 @@ function buildGenericTables(count: number, capacity: number, prefixZone: string)
 }
 
 export const INITIAL_VENUES: Venue[] = [
-  {
-    id: 'venue-falaknuma',
-    name: 'Taj Falaknuma Palace',
-    hallName: 'Grand Ballroom',
-    city: 'Hyderabad',
-    address: 'Engine Bowli, Falaknuma, Hyderabad, Telangana 500053',
-    totalCapacity: 400,
-    tableCount: 40,
-    defaultTableCapacity: 10,
-    accessibleTableCount: 10,
-    dimensions: { width: 44, depth: 30, height: 8 },
-    floorPlanFileName: 'falaknuma-grand-ballroom-v3.pdf',
-    environmentalNotes: [
-      'East wing (Tables 23, 24, 31, 32, 39, 40) sits under overhead AC vents — cooler with noticeable draught.',
-      'Front & West inner zones (Tables 1–6, 9–14) remain comfortably warm for senior guests.',
-      'Central chandelier aisle runs vertically between columns 4 and 5.',
-    ],
-    accessibilityFeatures: [
-      'Step-free ramp at main ballroom entrance (South-West)',
-      'Wide 2.1m perimeter aisles for wheelchair access',
-      'Reserved accessible restrooms adjacent to Tables 1–6',
-      'Hearing-loop coverage in front row (Tables 1–8)',
-    ],
-    zones: [
-      { id: 'z-stage', name: 'Mandap & Stage', type: 'stage', description: 'Raised main stage', position: { x: 0, y: 0.9, z: -13 }, size: { width: 18, depth: 4 } },
-      { id: 'z-vip', name: 'Warm Senior & Family Zone', type: 'vip', description: 'Close to stage, warm area', temperatureNote: 'Warm · 24°C', position: { x: -5, y: 0, z: -5.5 }, size: { width: 28, depth: 10 } },
-      { id: 'z-dining', name: 'Center Ballroom', type: 'dining', description: 'Main guest seating', temperatureNote: 'Mild · 22°C', position: { x: 0, y: 0, z: 2 }, size: { width: 38, depth: 12 } },
-      { id: 'z-ac', name: 'East AC Vent Wing', type: 'ac_vent', description: 'Overhead vents — draught prone', temperatureNote: 'Cool · 19°C', position: { x: 15, y: 0, z: 6 }, size: { width: 10, depth: 14 } },
-      { id: 'z-entry', name: 'Grand Entrance', type: 'entry', description: 'Welcome desk & step-free ramp', position: { x: -12, y: 0, z: 14 }, size: { width: 10, depth: 3 } },
-      { id: 'z-buffet', name: 'Royal Buffet Pavilion', type: 'buffet', description: 'Veg, Jain, Vegan & Live counters', position: { x: 10, y: 0, z: 14 }, size: { width: 16, depth: 3 } },
-    ],
-    tables: buildFalaknumaTables(),
-  },
+  HICC_HALL3,
   {
     id: 'venue-city-palace',
     name: 'City Palace',
@@ -202,9 +109,9 @@ export const INITIAL_WEDDINGS: Wedding[] = [
     id: 'wed-aarav-meera',
     code: 'AM-27DEC-400',
     coupleNames: 'Aarav & Meera',
-    venueId: 'venue-falaknuma',
-    venueName: 'Taj Falaknuma Palace',
-    hallName: 'Grand Ballroom',
+    venueId: 'venue-hicc-hall-3',
+    venueName: 'Hyderabad International Convention Centre (HICC)',
+    hallName: 'Hall-3',
     city: 'Hyderabad',
     dateLabel: '27 December',
     isoDate: '2026-12-27',
