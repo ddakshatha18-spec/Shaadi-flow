@@ -1,134 +1,181 @@
 # Shaadi Seating Solver
+
 ### Intelligent Wedding Guest Seating & Venue Management Platform
 
-An intelligent, constraint-aware wedding seating platform that transforms traditional guest allocation into an interactive, real-time venue management experience.
+Shaadi Seating Solver (ShaadiFlow) is a constraint-aware wedding seating and venue management platform designed to simplify guest allocation for large-scale events.
 
-Shaadi Seating Solver helps wedding organizers seat hundreds of guests while considering family relationships, personal preferences, accessibility requirements, comfort, and venue constraints.
+The platform combines automated seating optimization, guest management, accessibility-aware allocation, dynamic reseating, and venue visualization to help organizers manage complex wedding seating arrangements.
 
-Built using **AWS cloud services**, an optimization engine, and an interactive 3D venue visualization, the platform aims to simplify seating management before and during large-scale wedding events.
+Built using **React, FastAPI, Google OR-Tools, and AWS cloud services**, the project aims to make wedding seating more organized, efficient, and adaptable to last-minute changes.
 
 ---
 
 ## 1. Problem Statement
 
-Managing seating arrangements for a large wedding is a complex task.
+Managing seating arrangements for a large wedding involves several interconnected challenges:
 
-Organizers must consider:
-
-- Family relationships and social preferences.
-- Guests who should or should not sit together.
-- Table capacities and venue restrictions.
-- Accessibility requirements for elderly guests and wheelchair users.
-- Comfort considerations, including seating away from draughts or inconvenient areas.
-- Last-minute RSVPs, cancellations, and guest arrivals.
-- Minimal disruption when seating arrangements need to change.
+- Managing hundreds of guests and their RSVP statuses.
+- Maintaining family relationships and social preferences.
+- Separating guests who should not be seated together.
+- Respecting table capacities and venue restrictions.
+- Accommodating elderly guests and guests with accessibility requirements.
+- Handling late RSVPs and cancellations.
+- Minimizing disruption when existing seating arrangements change.
 
 Traditional manual seating arrangements are time-consuming, difficult to maintain, and prone to errors.
 
-**Shaadi Seating Solver addresses these challenges through automated seating optimization and interactive venue management.**
+**Shaadi Seating Solver addresses these challenges through automated constraint-based optimization and centralized venue management.**
 
 ## 2. Our Solution
 
-The platform combines constraint-based optimization, 3D venue visualization, and cloud-backed guest management.
+The platform integrates guest management, seating optimization, and venue visualization into a unified application.
 
 ### Key Features
 
 **1. Intelligent Seating Optimization**
-- Automatically assigns guests to appropriate tables.
-- Respects table capacities.
-- Keeps specified guests apart.
-- Prioritizes family and social preferences.
-- Accounts for accessibility and comfort constraints.
 
-**2. Interactive 3D Venue Visualization**
-- Displays the actual venue layout in 3D.
-- Visualizes tables, seating zones, entrances, exits, and obstacles.
-- Allows organizers to select and inspect tables.
-- Displays occupancy and seating assignments visually.
+- Automatically assigns confirmed guests to appropriate tables.
+- Respects table capacity restrictions.
+- Keeps specified guest pairs separate.
+- Considers family relationships and seating preferences.
+- Accounts for accessibility and comfort requirements.
+- Generates optimization diagnostics and assignment reports.
+
+**2. Venue Visualization**
+
+- Displays venue tables and seating zones.
+- Supports table selection and occupancy visualization.
+- Connects venue table metadata with the optimization engine.
+- Provides an integration interface for the interactive 3D venue module.
 
 **3. Accessibility-Aware Seating**
-- Prioritizes suitable locations for elderly guests.
-- Reserves appropriate accessible seating.
-- Maintains clear wheelchair-accessible pathways.
-- Considers comfort-related seating restrictions.
+
+- Considers wheelchair, hearing, and vision accessibility requirements.
+- Supports comfortable seating preferences.
+- Accounts for venue zones and draught-related restrictions.
 
 **4. Dynamic Reseating**
-- Handles late RSVPs and cancellations.
-- Recalculates seating assignments when necessary.
-- Minimizes unnecessary changes to existing arrangements.
 
-**5. Guest Management and QR Check-in**
-- Maintains guest information and seating assignments.
-- Supports QR-based guest check-in.
-- Helps organizers identify guest arrival and table occupancy.
+- Processes late RSVPs.
+- Recalculates seating assignments when guest information changes.
+- Prioritizes retaining existing assignments wherever possible.
+- Reports changes between previous and updated arrangements.
 
-**6. Live Venue Dashboard**
-- Displays guest and table statistics.
-- Tracks seating availability and occupancy.
-- Highlights seating conflicts.
-- Provides organizers with an overview of the event.
+**5. Guest Management and Check-in**
+
+- Maintains guest profiles and family information.
+- Tracks confirmed, pending, and declined RSVPs.
+- Supports guest information updates.
+- Records guest check-in status.
+- Retrieves current seating assignments.
+
+**6. Event Management Dashboard**
+
+- Displays guest and seating statistics.
+- Tracks confirmed, pending, checked-in, and seated guests.
+- Provides access to guest management and seating workflows.
 
 ---
 
 ## 3. AWS Cloud Architecture
 
-<badge color="success">AWS-powered architecture</badge>
+AWS provides the cloud integration layer for serverless optimization, storage, request processing, and monitoring.
 
-AWS provides the cloud infrastructure for hosting, data storage, backend processing, and application delivery.
+### AWS Services Integrated
 
-### AWS Services Used
-
-| AWS Service | Responsibility |
+| AWS Service | Implementation |
 |---|---|
-| **Amazon S3** | Stores venue floor-plan assets and related static files. |
-| **AWS Lambda** | Executes serverless backend functions and application operations. |
-| **Amazon API Gateway** | Exposes backend functionality through HTTP APIs. |
-| **Amazon DynamoDB / database layer** | Stores guest profiles, RSVP information, and seating records, depending on the final implementation. |
-| **AWS Amplify** | Hosts and delivers the frontend application. |
-| **AWS IAM** | Controls access and permissions between AWS resources. |
-| **Amazon CloudWatch** | Supports application logging and monitoring. |
-
-*The final submission should list only services actually implemented and demonstrated in the deployed application.*
+| **AWS Lambda** | Executes the serverless seating optimization handler. Supports direct invocations and SQS-triggered processing. |
+| **Amazon S3** | Reads JSON guest and table inputs and stores generated seating plan files. |
+| **Amazon DynamoDB** | Stores seating plan metadata and request idempotency records. |
+| **Amazon SQS** | Supports asynchronous optimization requests and duplicate-message handling. |
+| **Amazon CloudWatch** | Receives structured application logs and embedded optimization metrics. |
+| **Amazon Cognito** | Supports backend JWT verification using Cognito User Pool JWKS. |
 
 ### Architecture Overview
 
 ```text
-                 USERS / EVENT ORGANIZERS
-                           |
-                           v
-                 AWS Amplify Hosting
-                    (Frontend)
-                           |
-             +-------------+-------------+
-             |                           |
-             v                           v
-       3D Venue Interface           Management Dashboard
-             |                           |
-             +-------------+-------------+
-                           |
-                           v
-                    API Gateway
-                           |
-                           v
-                    AWS Lambda
-                           |
-             +-------------+-------------+
-             |             |             |
-             v             v             v
-        Guest APIs    Seating APIs   Check-in APIs
-             |             |
-             v             v
-        Database     Optimization Engine
-                           |
-                           v
-                   Seating Assignments
+                 EVENT ORGANIZERS
+                        |
+                        v
+                REACT FRONTEND
+                 (TypeScript)
+                        |
+                        v
+                 FASTAPI BACKEND
+                        |
+             +----------+----------+
+             |                     |
+             v                     v
+        Guest APIs           Seating APIs
+             |                     |
+             v                     v
+          SQLite          OR-Tools CP-SAT
+                                   |
+                                   v
+                          Seating Assignments
 
-       Amazon S3: Venue assets and floor-plan storage
-       IAM: Secure access permissions
-       CloudWatch: Logs and monitoring
+
+              AWS SERVERLESS PATH
+                        |
+                        v
+                  Amazon SQS
+                        |
+                        v
+                   AWS Lambda
+                        |
+              +---------+---------+
+              |         |         |
+              v         v         v
+             S3      DynamoDB   CloudWatch
+              |         |
+              v         v
+        Seating Plans  Plan Metadata
+                    & Idempotency
 ```
 
-The optimization engine may run as a separate service or container if its dependencies and computational requirements are unsuitable for the selected Lambda deployment.
+### AWS Implementation Details
+
+**AWS Lambda**
+
+The Lambda handler supports direct JSON invocations and SQS event processing. It can execute seating optimization and return optimization results.
+
+**Amazon S3**
+
+- Reads guest and table JSON input files.
+- Stores generated seating plan JSON files.
+- Supports versioned plan storage and stable request-based keys.
+
+**Amazon DynamoDB**
+
+- Stores seating plan metadata and references to S3 objects.
+- Maintains request processing states.
+- Supports idempotency to prevent duplicate optimization requests from being processed unnecessarily.
+
+**Amazon SQS**
+
+- Processes optimization requests asynchronously.
+- Handles duplicate requests.
+- Supports partial batch failure responses for retryable messages.
+
+**Amazon CloudWatch**
+
+- Emits structured JSON logs.
+- Reports metrics including guest count, optimization runs, and solver execution duration.
+
+**Amazon Cognito**
+
+- Backend authentication verifies JWT tokens using the configured Cognito User Pool JWKS endpoint.
+
+### AWS Deployment Status
+
+The repository contains AWS integration code and a local testing mode. However, a fully deployed, live AWS environment has not yet been verified.
+
+AWS resource provisioning, IAM configuration, Lambda deployment, and SQS event source mapping require deployment configuration.
+
+The FastAPI application currently uses SQLite for its local database. The DynamoDB adapter is used separately by the AWS optimization workflow.
+
+See `backend/AWS_DEPLOYMENT.md` for AWS configuration and deployment requirements.
 
 ---
 
@@ -136,121 +183,118 @@ The optimization engine may run as a separate service or container if its depend
 
 | Layer | Technologies |
 |---|---|
-| Frontend | React, TypeScript, CSS |
-| 3D Visualization | Three.js, React Three Fiber, Drei |
+| Frontend | React 18, TypeScript, Vite |
+| UI | CSS, Lucide React |
+| Routing | React Router |
+| Authentication | Cognito JWT verification, OIDC libraries |
 | Backend | Python, FastAPI |
-| Optimization | Google OR-Tools, Constraint Programming |
-| Database | SQLite / DynamoDB, according to deployment |
-| Cloud Infrastructure | **Amazon Web Services (AWS)** |
-| Hosting | **AWS Amplify / selected AWS hosting service** |
-| APIs | REST APIs, Amazon API Gateway |
-| Serverless Computing | AWS Lambda |
-| Storage | Amazon S3 |
-| Monitoring | Amazon CloudWatch |
+| Data Validation | Pydantic |
+| ORM | SQLAlchemy |
+| Local Database | SQLite |
+| Optimization | Google OR-Tools CP-SAT |
+| AWS SDK | boto3 |
+| Cloud Infrastructure | AWS Lambda, S3, DynamoDB, SQS, CloudWatch, Cognito |
 
 ---
 
-## 5. System Modules
+## 5. Seating Optimization Engine
 
-### Module 1: Interactive 3D Venue
+The seating optimization engine uses **Google OR-Tools CP-SAT** to calculate suitable guest-to-table assignments.
 
-Converts the actual venue floor plan into an interactive 3D environment.
+### Hard Constraints
 
-Features:
-- Venue geometry and dimensions.
-- Tables and seating zones.
-- Entrances, exits, pillars, and obstacles.
-- Accessibility pathways.
-- Table selection and occupancy visualization.
+These conditions must be satisfied by a valid seating solution:
 
-### Module 2: Seating Optimization Engine
-
-Uses constraint programming to calculate suitable guest allocations.
-
-**Hard constraints**
-- Every confirmed guest must be assigned exactly once.
+- Every confirmed guest is assigned exactly once.
 - Table capacity must not be exceeded.
 - Restricted guest pairs must be seated separately.
-- Accessibility requirements must be satisfied.
+- Mandatory and allowed table restrictions must be respected.
+- Accessibility requirements must be matched against table suitability.
 
-**Soft constraints**
-- Keep families and preferred groups together.
-- Prioritize suitable comfort zones.
-- Reduce unnecessary movement between seating arrangements.
+### Soft Constraints
 
-### Module 3: Backend and Guest Management
+These preferences influence the optimization objective:
 
-Handles:
-- Guest profile management.
-- RSVP updates.
-- Seating assignment retrieval.
-- Check-in records.
-- Communication between the frontend and optimization engine.
+- Keep family members together where possible.
+- Prioritize preferred companions.
+- Consider comfortable seating zones.
+- Avoid unsuitable or draughty seating areas.
+- Minimize unnecessary changes to existing assignments.
 
-### Module 4: AWS Cloud Infrastructure
+### Optimization Output
 
-Provides:
-- Cloud hosting and application delivery.
-- Serverless API execution.
-- Persistent cloud storage.
-- Secure service access.
-- Logging and monitoring.
+The optimizer returns:
 
-### Module 5: Frontend Dashboard
+- Optimization status (`OPTIMAL`, `FEASIBLE`, or other status).
+- Guest-to-table assignments.
+- Objective score.
+- Changes from previous assignments.
+- Diagnostics.
+- Excluded guest IDs.
+- Optimization execution time.
 
-Provides organizers with:
-- Guest management.
-- Seating optimization controls.
-- Interactive 3D venue.
-- Table occupancy information.
-- Accessibility and seating conflict alerts.
-- Check-in and event statistics.
+The system distinguishes between a feasible solution and a proven optimal solution.
 
 ---
 
 ## 6. Dynamic Seating and Reseating
 
-One of the main differentiators is the ability to handle last-minute changes.
+A key capability is handling last-minute changes without unnecessarily disturbing existing arrangements.
 
-Example scenario:
+### Example Workflow
 
-1. A guest confirms attendance shortly before the event.
-2. The organizer updates the RSVP.
-3. The backend sends the updated guest information to the optimizer.
-4. The optimizer calculates a revised arrangement.
-5. Existing assignments are preserved wherever possible.
-6. Only necessary seating changes are made.
-7. The dashboard reflects the updated arrangement.
+1. A new guest confirms attendance.
+2. The organizer submits the late RSVP.
+3. The backend creates or updates the guest record.
+4. The optimizer receives the updated guest list and venue table information.
+5. Previous assignments are supplied to the optimization engine.
+6. The optimizer generates a revised seating arrangement.
+7. Successful assignments are persisted.
+8. The updated seating information is made available to the frontend.
 
-This approach aims to reduce disruption while maintaining seating constraints.
-
----
-
-## 8. Team Contributions
-
-| Team Member | Responsibility |
-|---|---|
-| Person 1 | 3D venue modelling, floor-plan processing, spatial data, table visualization. |
-| Person 2 | Seating optimization, constraints, assignment generation, reseating logic. |
-| Person 3 | Backend APIs, guest database, AWS infrastructure and deployment. |
-| Person 4 | Frontend dashboard, integration, user interactions, documentation and demo. |
+This approach prioritizes assignment stability while accommodating new guests and existing constraints.
 
 ---
 
-## 9. Running the Project Locally
+## 7. Backend API
+
+The FastAPI backend exposes REST endpoints for guest management, RSVP updates, seating retrieval, and optimization.
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/` | Backend health check |
+| POST | `/guests/generate` | Generate synthetic guest records |
+| GET | `/guests` | Retrieve guests with pagination and filters |
+| POST | `/guests` | Create a guest |
+| GET | `/guests/{guest_id}` | Retrieve an individual guest |
+| PATCH | `/guests/{guest_id}` | Update guest information |
+| POST | `/guests/{guest_id}/rsvp` | Update RSVP status |
+| POST | `/guests/{guest_id}/checkin` | Mark a guest as checked in |
+| GET | `/guests/constraints` | Retrieve guest constraints |
+| POST | `/guests/constraints` | Create a guest separation constraint |
+| DELETE | `/guests/constraints/{constraint_id}` | Delete a constraint |
+| GET | `/seating` | Retrieve current seating assignments |
+| GET | `/seating/stats` | Retrieve seating statistics |
+| POST | `/optimize` | Execute seating optimization |
+| POST | `/guests/late-rsvp` | Process a late RSVP and re-optimize seating |
+
+Interactive API documentation is available through FastAPI at `/docs`.
+
+---
+
+## 8. Running the Project Locally
 
 ### Prerequisites
 
 - Node.js and npm
 - Python 3.10+
 - Git
-- AWS account (for cloud deployment)
 
-### Clone the repository
+### Clone the Repository
 
 ```bash
-git clone <YOUR_PUBLIC_REPOSITORY_URL>
-cd shaadi-seating-solver
+git clone https://github.com/ddakshatha18-spec/Shaadi-flow.git
+cd Shaadi-flow
 ```
 
 ### Backend Setup
@@ -258,12 +302,34 @@ cd shaadi-seating-solver
 ```bash
 cd backend
 
-python -m venv venv
-source venv/bin/activate
+python -m venv .venv
+source .venv/bin/activate
 
-pip install -r ../requirements.txt
+pip install -r requirements.txt
+```
 
+Install additional backend authentication and optional guest-generation dependencies if required:
+
+```bash
+pip install "python-jose[cryptography]" httpx python-dotenv faker
+```
+
+Start the backend:
+
+```bash
 uvicorn main:app --reload
+```
+
+Backend URL:
+
+```text
+http://localhost:8000
+```
+
+API documentation:
+
+```text
+http://localhost:8000/docs
 ```
 
 ### Frontend Setup
@@ -277,65 +343,97 @@ npm install
 npm run dev
 ```
 
-The frontend and backend can then be accessed through their respective local development URLs.
+The frontend is served by Vite, normally at:
+
+```text
+http://localhost:5173
+```
+
+Configure `VITE_API_BASE_URL` if the backend is running at a different address.
+
+### Generate Synthetic Guests
+
+With the backend running:
+
+```bash
+curl -X POST "http://localhost:8000/guests/generate?count=400"
+```
+
+This endpoint uses Faker to generate synthetic guest records.
+
+Some write and optimization endpoints require a valid Cognito bearer token. Configure the required backend environment variables using `backend/.env.example`. Never commit credentials or secrets.
 
 ---
 
-## 10. AWS Deployment
+## 9. AWS Serverless Optimization Workflow
 
-The project is designed to use AWS for cloud deployment.
+The AWS Lambda handler supports two invocation patterns:
 
-| Component | Deployment Target |
+**Direct invocation**
+
+Accepts a JSON payload containing guest and table information, or S3 references to the input JSON files.
+
+**SQS-triggered invocation**
+
+Processes queued optimization requests containing a request ID and seating input.
+
+The workflow supports:
+
+- Loading guest and table data from S3.
+- Executing the seating optimization engine.
+- Saving generated seating plans to S3.
+- Storing plan metadata in DynamoDB.
+- Tracking request idempotency.
+- Handling retryable SQS messages.
+- Emitting optimization metrics and logs.
+
+The handler supports `AWS_MODE=local` for local execution without creating AWS clients. AWS mode requires the relevant cloud resources and permissions to be configured.
+
+---
+
+## 10. Current Implementation Boundaries
+
+The following distinctions are important when evaluating the current implementation:
+
+- The frontend's `Venue3D` component currently uses the 2D floor-plan component as a placeholder for the final 3D integration.
+- The frontend includes mock/local authentication and some workflows that are not yet connected to completed backend APIs.
+- The FastAPI application uses SQLite locally; DynamoDB is part of the separate AWS optimization adapter.
+- The backend supports guest check-in, but a complete QR scanning workflow should not be considered implemented solely on the basis of that endpoint.
+- AWS integration code is present, but a complete live AWS deployment has not been verified.
+- The Lambda Dockerfile references `requirements-lambda.txt`, which must be supplied before building the Lambda container.
+
+---
+
+## 11. Team Contributions
+
+| Team Member | Responsibilities |
 |---|---|
-| Frontend | AWS Amplify |
-| Backend APIs | Amazon API Gateway |
-| Backend execution | AWS Lambda |
-| Venue assets | Amazon S3 |
-| Persistent data | Selected AWS database |
-| Monitoring | Amazon CloudWatch |
-| Permissions | AWS IAM |
-
-Deployment instructions and configuration will be maintained in the `aws/` directory.
-
-**Important:** AWS services should be configured with appropriate IAM permissions, environment variables, and resource policies. Credentials and secrets must never be committed to the public repository.
-
----
-
-## 11. Testing
-
-The project should be tested across the following areas:
-
-- Seating capacity validation.
-- Guest assignment uniqueness.
-- Restricted guest separation.
-- Accessibility requirements.
-- Family grouping preferences.
-- 3D venue rendering and table selection.
-- RSVP updates and dynamic reseating.
-- QR check-in.
-- Backend API reliability.
-- AWS deployment and cloud connectivity.
-- End-to-end testing with 400 synthetic guests.
+| Person 1 | Venue modelling, floor-plan processing, spatial data, and interactive venue visualization |
+| Person 2 | Seating optimization, constraint modelling, assignment generation, and reseating logic |
+| Person 3 | Backend APIs, guest database, and AWS integration |
+| Person 4 | Frontend dashboard, application integration, documentation, and demonstration |
 
 ---
 
 ## 12. Future Scope
 
-- Real-time synchronization across multiple organizer devices.
+- Complete interactive 3D venue visualization.
+- QR-based guest check-in and scanning.
+- Real-time synchronization across organizer devices.
 - Automated guest notifications.
 - Advanced relationship-aware seating recommendations.
 - Multi-room and multi-hall venue support.
-- Improved optimization for very large events.
-- Analytics for guest arrival and venue occupancy.
-- Integration with wedding planning and event management platforms.
+- Improved optimization for larger events.
+- Advanced guest arrival and venue occupancy analytics.
+- Fully deployed AWS infrastructure and production monitoring.
 
 ---
 
-## 14. Project Impact
+## 13. Project Impact
 
 Shaadi Seating Solver aims to make large-scale wedding seating more organized, accessible, and adaptable.
 
-By combining constraint-based optimization, interactive 3D visualization, and AWS cloud infrastructure, it provides a unified platform for managing complex seating arrangements and responding to last-minute event changes.
+By combining constraint-based optimization, guest management, venue visualization, and AWS serverless integration, the platform provides a foundation for managing complex seating arrangements and responding intelligently to last-minute event changes.
 
 **Built for smarter, smoother, and more inclusive wedding experiences.**
 
@@ -345,7 +443,9 @@ By combining constraint-based optimization, interactive 3D visualization, and AW
 
 Developed as part of the Winter Hacks hackathon.
 
-**Project:** Shaadi Seating Solver  
-**Team Size:** 4  
-**Venue:** Hyderabad International Convention Centre (HICC)  
-**Cloud Platform:** Amazon Web Services (AWS)
+- **Project:** Shaadi Seating Solver
+- **Team Size:** 4
+- **Venue Reference:** Hyderabad International Convention Centre (HICC)
+- **Cloud Platform:** Amazon Web Services (AWS)
+
+**Repository:** https://github.com/ddakshatha18-spec/Shaadi-flow
