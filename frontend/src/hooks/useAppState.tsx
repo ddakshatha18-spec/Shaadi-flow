@@ -26,6 +26,7 @@ import {
   MOCK_GUESTS_SEED,
   deriveAssignmentsFromGuests,
 } from '../data/mockData';
+import { setAccessTokenGetter } from '../api/client';
 import {
   checkInGuest as apiCheckInGuest,
   fetchAllGuests,
@@ -248,9 +249,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  // Keep API client wired with the active Cognito access_token
+  useEffect(() => {
+    setAccessTokenGetter(() => oidcAuth.user?.access_token ?? null);
+    return () => setAccessTokenGetter(() => null);
+  }, [oidcAuth.user?.access_token]);
+
   useEffect(() => {
     void refreshFromBackend();
-  }, [refreshFromBackend]);
+  }, [refreshFromBackend, oidcAuth.isAuthenticated, oidcAuth.user?.access_token]);
 
   // Sync authenticated Cognito profile
   useEffect(() => {

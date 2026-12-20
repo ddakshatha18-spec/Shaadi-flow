@@ -6,6 +6,17 @@ export const API_BASE_URL = (
   import.meta.env.VITE_API_BASE_URL?.trim() || 'http://localhost:8000'
 ).replace(/\/+$/, '');
 
+type AccessTokenGetter = () => string | null;
+let accessTokenGetter: AccessTokenGetter = () => null;
+
+/**
+ * Registers a getter that returns the current Cognito access_token
+ * so every API call automatically sends `Authorization: Bearer <access_token>`.
+ */
+export function setAccessTokenGetter(getter: AccessTokenGetter): void {
+  accessTokenGetter = getter;
+}
+
 export class ApiError extends Error {
   status: number;
   detail: string;
@@ -31,13 +42,19 @@ export async function apiRequest<T>(
   const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
 
   try {
+    const token = accessTokenGetter();
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...(fetchOptions.headers as Record<string, string> | undefined),
+    };
+    if (token && !headers.Authorization) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+
     const response = await fetch(`${API_BASE_URL}${path}`, {
       ...fetchOptions,
       signal: fetchOptions.signal ?? controller.signal,
-      headers: {
-        'Content-Type': 'application/json',
-        ...fetchOptions.headers,
-      },
+      headers,
     });
 
     if (!response.ok) {
