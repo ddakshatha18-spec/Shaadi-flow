@@ -414,7 +414,7 @@ export function LandingPage() {
                 color: 'rgba(255,255,255,0.46)',
               }}
             >
-              Taj Falaknuma Palace · Venue3D Integration Slot
+              HICC Hall-3 · Venue3D Integration Slot
             </div>
           </div>
         </div>
