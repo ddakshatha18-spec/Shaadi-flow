@@ -25,21 +25,29 @@ def optimize_seating(guests, tables, existing_assignments=None, time_limit_secon
         if not guests:
             return {"status": "NO_CONFIRMED_GUESTS", "assignments": [], "objective_score": 0,
                     "changes": [], "diagnostics": ["There are no confirmed guests to seat."],
-                    "wall_time_seconds": time.perf_counter()-started, "excluded_guest_ids": excluded_guest_ids}
+                    "wall_time_seconds": time.perf_counter()-started, "excluded_guest_ids": excluded_guest_ids,
+                    "optimization_run": optimization_run, "model_construction_seconds": 0.0,
+                    "solver_execution_seconds": 0.0}
+        model_started = time.perf_counter()
         model, x, guest_ids, table_ids = build_model(guests, tables, existing_assignments, weights)
+        model_construction_seconds = time.perf_counter() - model_started
     except (SeatingInputError, TypeError, AttributeError) as exc:
         return {"status": "INVALID", "assignments": [], "objective_score": None,
                 "changes": [], "diagnostics": [str(exc)], "wall_time_seconds": time.perf_counter()-started}
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = float(time_limit_seconds)
     solver.parameters.num_search_workers = num_workers
+    solver_started = time.perf_counter()
     status = solver.Solve(model)
+    solver_execution_seconds = time.perf_counter() - solver_started
     status_name = solver.StatusName(status)
     if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         capacity = sum(t.get("capacity", 0) for t in tables)
         return {"status": status_name, "assignments": [], "objective_score": None,
                 "changes": [], "diagnostics": ["No feasible seating plan found."] + ([f"Total capacity {capacity} is less than {len(guests)} confirmed guests."] if capacity < len(guests) else []),
-                "wall_time_seconds": time.perf_counter()-started}
+                "wall_time_seconds": time.perf_counter()-started, "optimization_run": optimization_run,
+                "model_construction_seconds": model_construction_seconds,
+                "solver_execution_seconds": solver_execution_seconds}
 
     old = {a.get("guestId", a.get("guest_id")): (a.get("tableId", a.get("table_id")), a.get("seatNumber", a.get("seat_number")))
            for a in (existing_assignments or [])}
@@ -66,12 +74,20 @@ def optimize_seating(guests, tables, existing_assignments=None, time_limit_secon
                     "seatNumber": seat_by_guest[gid], "seat_number": seat_by_guest[gid],
                     "optimization_run": optimization_run} for gid in guest_ids]
     current = {a["guestId"]: (a["tableId"], a["seatNumber"]) for a in assignments}
-    changes = [{"guestId": gid, "from": {"tableId": old[gid][0], "seatNumber": old[gid][1]},
-                "to": {"tableId": current[gid][0], "seatNumber": current[gid][1]}}
-               for gid in old.keys() & current.keys() if old[gid] != current[gid]]
+    changes = []
+    if existing_assignments is not None:
+        for gid in dict.fromkeys([*guest_ids, *old.keys()]):
+            previous_assignment = old.get(gid)
+            current_assignment = current.get(gid)
+            if previous_assignment != current_assignment:
+                changes.append({"guestId": gid,
+                    "from": ({"tableId": previous_assignment[0], "seatNumber": previous_assignment[1]} if previous_assignment else None),
+                    "to": ({"tableId": current_assignment[0], "seatNumber": current_assignment[1]} if current_assignment else None)})
     return {"status": status_name, "assignments": assignments, "objective_score": solver.ObjectiveValue(),
             "changes": changes, "diagnostics": [], "wall_time_seconds": time.perf_counter()-started,
-            "excluded_guest_ids": excluded_guest_ids}
+            "excluded_guest_ids": excluded_guest_ids, "optimization_run": optimization_run,
+            "model_construction_seconds": model_construction_seconds,
+            "solver_execution_seconds": solver_execution_seconds}
 
 
 def add_rsvp(new_guest, guests, tables, existing_assignments, **kwargs):

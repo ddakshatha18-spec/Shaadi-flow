@@ -39,17 +39,24 @@ def _run(payload, aws, request_id=None):
     elapsed = time.perf_counter() - started
     _json_log("optimizer_complete", request_id=request_id, plan_id=plan_id,
               guest_count=len(guests), table_count=len(tables), status=result["status"],
-              solver_seconds=result.get("wall_time_seconds"), lambda_elapsed_seconds=elapsed,
-              objective_score=result.get("objective_score"),
+              model_construction_seconds=result.get("model_construction_seconds"),
+              solver_execution_seconds=result.get("solver_execution_seconds"),
+              optimizer_total_seconds=result.get("wall_time_seconds"), lambda_elapsed_seconds=elapsed,
+              objective_score=result.get("objective_score"), optimization_run_id=result.get("optimization_run"),
+              changed_assignment_count=len(result.get("changes", [])),
               _aws={"Timestamp": int(time.time() * 1000), "CloudWatchMetrics": [{
                   "Namespace": "ShaadiSeating/Optimizer", "Dimensions": [["Status"]],
                   "Metrics": [{"Name": "SolverSeconds", "Unit": "Seconds"},
+                              {"Name": "ModelConstructionSeconds", "Unit": "Seconds"},
+                              {"Name": "OptimizerTotalSeconds", "Unit": "Seconds"},
                               {"Name": "GuestCount", "Unit": "Count"},
                               {"Name": "OptimizationRuns", "Unit": "Count"}]}],
-                  "Status": result["status"], "SolverSeconds": result.get("wall_time_seconds", 0),
+                  "Status": result["status"], "SolverSeconds": result.get("solver_execution_seconds", 0),
+                  "ModelConstructionSeconds": result.get("model_construction_seconds", 0),
+                  "OptimizerTotalSeconds": result.get("wall_time_seconds", 0),
                   "GuestCount": len(guests), "OptimizationRuns": 1})
     result["performance"] = {"guestCount": len(guests), "tableCount": len(tables), "lambdaElapsedSeconds": elapsed}
-    if (result["assignments"] or request_id) and os.getenv("SEATING_PLAN_BUCKET"):
+    if result["status"] in ("OPTIMAL", "FEASIBLE") and result["assignments"] and os.getenv("SEATING_PLAN_BUCKET"):
         pointer = aws.write_plan(plan_id, result, request_id)
         result["plan"] = pointer
         if os.getenv("SEATING_PLAN_TABLE"):
@@ -79,6 +86,9 @@ def lambda_handler(event, context):
                 self.plans[plan_id] = plan
                 return {"bucket":"local", "key":f"{plan_id}.json", "version":"local"}
 
+            def write_request_result(self, request_id, result):
+                return {"bucket":"local", "key":f"requests/{request_id}.json", "version":"local"}
+
             def load_current_assignments(self, plan_id):
                 return self.plans.get(plan_id, {}).get("assignments", [])
 
@@ -96,6 +106,7 @@ def lambda_handler(event, context):
         failures = []
         for record in event["Records"]:
             request_id = None
+            result_persisted = False
             try:
                 payload = json.loads(record["body"])
                 request_id = str(payload.get("requestId") or record.get("messageId") or uuid.uuid4())
@@ -108,11 +119,12 @@ def lambda_handler(event, context):
                     _json_log("duplicate_request_skipped", request_id=request_id)
                     continue
                 output = _run(payload, aws, request_id)
-                pointer = output.get("plan") or aws.write_plan(str(payload.get("planId", "default")), output)
+                pointer = output.get("plan") or aws.write_request_result(request_id, output)
+                result_persisted = True
                 aws.finish_request(request_id, pointer)
             except Exception as exc:
                 _json_log("optimizer_error", request_id=request_id, error=str(exc), record_id=record.get("messageId"))
-                if request_id and hasattr(aws, "fail_request"):
+                if request_id and not result_persisted and hasattr(aws, "fail_request"):
                     try: aws.fail_request(request_id, str(exc))
                     except Exception: logger.exception("Failed to record request failure")
                 failures.append({"itemIdentifier": record.get("messageId", "")})

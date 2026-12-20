@@ -150,3 +150,24 @@ def build_model(guests, tables, existing_assignments=None, weights=None):
         for present, members, tid in family_presence_vars:
             model.AddHint(present, int(any(selected.get(gid) == tid for gid in members)))
     return model, x, guest_ids, table_ids
+
+
+def optimize_seating(guests, tables, existing_assignments=None, time_limit_seconds=60,
+                     weights=None, num_workers=8, optimization_run=None):
+    """Lazily delegate the public API to Person 2's independent optimizer.
+
+    Person 3's bridge imports this module as ``solver``. Deferring the import
+    until invocation lets ``optimizer`` import ``build_model`` from this module
+    without creating an import-time cycle.
+    """
+    from optimizer import optimize_seating as _optimize_seating
+    return _optimize_seating(
+        guests, tables, existing_assignments, time_limit_seconds, weights,
+        num_workers, optimization_run,
+    )
+
+
+def add_rsvp(new_guest, guests, tables, existing_assignments, **kwargs):
+    """Lazily delegate late-RSVP reseating to the public optimizer API."""
+    from optimizer import add_rsvp as _add_rsvp
+    return _add_rsvp(new_guest, guests, tables, existing_assignments, **kwargs)
