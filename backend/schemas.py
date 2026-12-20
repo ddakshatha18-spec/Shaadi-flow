@@ -1,6 +1,10 @@
-from pydantic import BaseModel, ConfigDict, Field
-from typing import Optional, List, Any, Union
 from datetime import datetime
+from typing import Any, List, Literal, Optional, Union
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+RsvpStatus = Literal["pending", "confirmed", "declined"]
 
 
 class GuestBase(BaseModel):
@@ -12,7 +16,7 @@ class GuestBase(BaseModel):
     accessibility: Optional[str] = "none"
     comfort_pref: Optional[str] = "any"
     dietary: Optional[str] = "none"
-    rsvp_status: Optional[str] = "pending"
+    rsvp_status: RsvpStatus = "pending"
     notes: Optional[str] = None
 
 
@@ -21,7 +25,15 @@ class GuestCreate(GuestBase):
 
 
 class GuestUpdate(BaseModel):
-    rsvp_status: Optional[str] = None
+    name: Optional[str] = None
+    email: Optional[str] = None
+    phone: Optional[str] = None
+    family_id: Optional[str] = None
+    age_group: Optional[str] = None
+    accessibility: Optional[str] = None
+    comfort_pref: Optional[str] = None
+    dietary: Optional[str] = None
+    rsvp_status: Optional[RsvpStatus] = None
     checked_in: Optional[bool] = None
     table_id: Optional[Union[str, int]] = None
     seat_number: Optional[int] = None
@@ -50,8 +62,9 @@ class TableIn(BaseModel):
 
 
 class OptimizeRequest(BaseModel):
-    tables: List[TableIn] = Field(..., description="Venue tables from Person 1")
+    tables: List[TableIn]
     force_reoptimize: bool = False
+    time_limit_seconds: Optional[int] = Field(default=30, gt=0)
 
 
 class AssignmentOut(BaseModel):
@@ -61,7 +74,6 @@ class AssignmentOut(BaseModel):
     optimization_run: int
 
 
-# Backward-compatible alias for earlier imports
 SeatingAssignmentOut = AssignmentOut
 
 
@@ -88,3 +100,19 @@ class LateRSVPRequest(BaseModel):
     dietary: str = "none"
     notes: Optional[str] = None
     tables: List[TableIn]
+    time_limit_seconds: Optional[int] = Field(default=30, gt=0)
+
+
+class GuestConstraintCreate(BaseModel):
+    guest_id: int
+    target_guest_id: int
+    type: str = "must_separate"
+
+
+class GuestConstraintOut(BaseModel):
+    id: int
+    guest_id: int
+    target_guest_id: int
+    type: str
+
+    model_config = ConfigDict(from_attributes=True)

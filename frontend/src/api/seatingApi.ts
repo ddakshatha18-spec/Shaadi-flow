@@ -122,7 +122,8 @@ export async function fetchSeatingStats(): Promise<BackendSeatingStats> {
  */
 export async function runBackendOptimize(
   tables: Table[],
-  forceReoptimize = false
+  forceReoptimize = false,
+  timeLimitSeconds = 20
 ): Promise<OptimizerResult> {
   const res = await apiRequest<BackendOptimizeResponse>('/optimize', {
     method: 'POST',
@@ -130,6 +131,7 @@ export async function runBackendOptimize(
     body: JSON.stringify({
       tables: mapVenueTablesToBackend(tables),
       force_reoptimize: forceReoptimize,
+      time_limit_seconds: timeLimitSeconds,
     }),
   });
   return normalizeOptimizeResponse(res);
@@ -141,7 +143,8 @@ export async function runBackendOptimize(
  */
 export async function submitBackendLateRsvp(
   payload: Omit<BackendLateRsvpRequest, 'tables'>,
-  tables: Table[]
+  tables: Table[],
+  timeLimitSeconds = 20
 ): Promise<OptimizerResult> {
   const res = await apiRequest<BackendOptimizeResponse>('/guests/late-rsvp', {
     method: 'POST',
@@ -149,6 +152,7 @@ export async function submitBackendLateRsvp(
     body: JSON.stringify({
       ...payload,
       tables: mapVenueTablesToBackend(tables),
+      time_limit_seconds: timeLimitSeconds,
     }),
   });
   return normalizeOptimizeResponse(res);

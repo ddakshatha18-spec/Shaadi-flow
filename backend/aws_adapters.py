@@ -41,6 +41,16 @@ class AwsAdapters:
         result = self.s3.put_object(Bucket=bucket, Key=key, Body=body.encode(), ContentType="application/json")
         return {"bucket": bucket, "key": key, "version": version, "s3VersionId": result.get("VersionId")}
 
+    def write_request_result(self, request_id, result):
+        """Persist an asynchronous result without making it the current seating plan."""
+        bucket = self.required("SEATING_PLAN_BUCKET")
+        prefix = os.getenv("SEATING_PLAN_PREFIX", "plans").strip("/")
+        request_key = hashlib.sha256(str(request_id).encode()).hexdigest()[:32]
+        key = f"{prefix}/requests/{request_key}.json"
+        body = json.dumps({"requestId": request_id, **result}, separators=(",", ":"))
+        response = self.s3.put_object(Bucket=bucket, Key=key, Body=body.encode(), ContentType="application/json")
+        return {"bucket": bucket, "key": key, "version": "request-result", "s3VersionId": response.get("VersionId")}
+
     def plan_table(self):
         return self.ddb.Table(self.required("SEATING_PLAN_TABLE"))
 

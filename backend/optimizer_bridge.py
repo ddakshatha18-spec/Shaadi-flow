@@ -1,4 +1,3 @@
-"""Bridge between FastAPI (Person 3) and OR-Tools optimizer (Person 2)."""
 from typing import List, Dict, Any, Optional
 
 try:
@@ -28,7 +27,9 @@ def call_optimize_seating(
         "assignments": [],
         "objective_score": None,
         "changes": [],
-        "diagnostics": ["Person 2 optimizer module (optimizer.py) could not be imported."],
+        "diagnostics": [
+            "Person 2 optimizer module (optimizer.py) could not be imported."
+        ],
         "excluded_guest_ids": [],
         "wall_time_seconds": 0.0,
     }
@@ -42,11 +43,6 @@ def call_add_rsvp(
     time_limit_seconds: float = 60,
     optimization_run: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """
-    Call Person 2's add_rsvp.
-    IMPORTANT: `existing_guests` must NOT already contain `new_guest`
-    because `optimizer.add_rsvp` appends `new_guest` internally.
-    """
     if _optimizer is not None and hasattr(_optimizer, "add_rsvp"):
         return _optimizer.add_rsvp(
             new_guest,
@@ -62,7 +58,9 @@ def call_add_rsvp(
         "assignments": [],
         "objective_score": None,
         "changes": [],
-        "diagnostics": ["Person 2 add_rsvp function (optimizer.py) could not be imported."],
+        "diagnostics": [
+            "Person 2 add_rsvp function (optimizer.py) could not be imported."
+        ],
         "excluded_guest_ids": [],
         "wall_time_seconds": 0.0,
     }

@@ -154,3 +154,15 @@ export async function checkInGuest(
     { method: 'POST' }
   );
 }
+
+export interface BackendGuestConstraint {
+  id: number;
+  guest_id: number;
+  target_guest_id: number;
+  type: string;
+}
+
+/** Direct FastAPI endpoint: GET /guests/constraints */
+export async function fetchGuestConstraints(): Promise<BackendGuestConstraint[]> {
+  return apiRequest<BackendGuestConstraint[]>('/guests/constraints');
+}

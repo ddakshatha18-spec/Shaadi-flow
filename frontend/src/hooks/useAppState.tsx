@@ -30,6 +30,7 @@ import { setAccessTokenGetter } from '../api/client';
 import {
   checkInGuest as apiCheckInGuest,
   fetchAllGuests,
+  fetchGuestConstraints,
   patchGuest as apiPatchGuest,
   updateGuestRsvp as apiUpdateRsvp,
 } from '../api/guestsApi';
@@ -230,7 +231,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setBackendStats(remoteStats);
 
       if (remoteGuests.length > 0) {
-        setGuests(remoteGuests);
+        let hydratedGuests = remoteGuests;
+        try {
+          const constraints = await fetchGuestConstraints();
+          const sepMap = new Map<number, Set<number>>();
+          constraints.forEach((c) => {
+            if (c.type !== 'must_separate') return;
+            const a = sepMap.get(c.guest_id) ?? new Set<number>();
+            a.add(c.target_guest_id);
+            sepMap.set(c.guest_id, a);
+            const b = sepMap.get(c.target_guest_id) ?? new Set<number>();
+            b.add(c.guest_id);
+            sepMap.set(c.target_guest_id, b);
+          });
+          hydratedGuests = remoteGuests.map((g) => {
+            const sep = sepMap.get(g.id);
+            return sep ? { ...g, mustSeparateFrom: Array.from(sep) } : g;
+          });
+        } catch {
+          // Leave mustSeparateFrom undefined if constraints endpoint fails
+        }
+        setGuests(hydratedGuests);
         setDataSource('backend');
         try {
           const remoteSeating = await fetchSeatingAssignments();

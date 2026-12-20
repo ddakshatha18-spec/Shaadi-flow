@@ -93,11 +93,13 @@ export function evaluateSeatingPlan(
     }
   });
 
-  // 3. Guest separation (demo mode only; honest message in live mode)
+  // 3. Guest separation (verifies real DB constraints when loaded, or demo pairs)
   const sepTables = new Set<string>();
   const sepNames: string[] = [];
   const seenPairs = new Set<string>();
-  if (isDemoMode) {
+  const hasRelationshipData =
+    isDemoMode || guests.some((g) => Array.isArray(g.mustSeparateFrom));
+  if (hasRelationshipData) {
     guests.forEach((g) => {
       (g.mustSeparateFrom ?? []).forEach((otherId) => {
         const other = guestById.get(otherId);
@@ -197,20 +199,20 @@ export function evaluateSeatingPlan(
     {
       key: 'separation',
       title: 'Guest separation',
-      status: !isDemoMode
+      status: !hasRelationshipData
         ? 'awaiting'
         : !hasPlan
         ? 'awaiting'
         : sepNames.length === 0
         ? 'pass'
         : 'fail',
-      guestCount: isDemoMode && hasPlan ? sepNames.length * 2 : null,
-      sourceLabel: !isDemoMode
+      guestCount: hasRelationshipData && hasPlan ? sepNames.length * 2 : null,
+      sourceLabel: !hasRelationshipData
         ? 'Needs guest relationship data'
         : hasPlan
         ? 'Checked from the plan'
         : undefined,
-      explanation: !isDemoMode
+      explanation: !hasRelationshipData
         ? 'Needs guest relationship data to verify keep-apart pairs on live records.'
         : !hasPlan
         ? 'No seating plan has been arranged yet.'
