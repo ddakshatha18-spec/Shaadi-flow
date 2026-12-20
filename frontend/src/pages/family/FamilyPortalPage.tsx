@@ -1,8 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { Check, MessageSquare, Plus, Search, X } from 'lucide-react';
 import { useAppState } from '../../hooks/useAppState';
-import { Venue3D } from '../../components/Venue3D';
 import type {
   AccessibilityNeed,
   AgeGroup,
@@ -21,16 +20,84 @@ export function FamilyPortalPage() {
     familyTodos,
     toggleFamilyTodo,
     addMockGuest,
+    getPublishedPlan,
+    loadPublishedPlan,
     pushToast,
   } = useAppState();
 
   const venue = venues.find((v) => v.id === wedding.venueId) ?? venues[0];
 
+  useEffect(() => {
+    void loadPublishedPlan(wedding.code);
+  }, [loadPublishedPlan, wedding.code]);
+
+  const publishedPlan = getPublishedPlan(wedding.code);
+  const isPublished = wedding.seatingPublished || Boolean(publishedPlan);
+  const publishedAssignments = publishedPlan?.assignments ?? assignments;
+  const publishedTableByGuestId = useMemo(() => {
+    const map = new Map<number, string>();
+    publishedAssignments.forEach((a) => map.set(a.guestId, a.tableId));
+    return map;
+  }, [publishedAssignments]);
+
   const [lookupQuery, setLookupQuery] = useState('');
+  const [tableQuery, setTableQuery] = useState('');
   const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
   const [showAdd, setShowAdd] = useState(false);
   const [showMsg, setShowMsg] = useState(false);
   const [msgText, setMsgText] = useState('');
+
+  // Group published assignments by table for the family directory
+  const publishedTables = useMemo(() => {
+    const guestById = new Map(guests.map((g) => [g.id, g]));
+    const venueTableById = new Map(venue.tables.map((t) => [t.id, t]));
+    const grouped = new Map<
+      string,
+      Array<{ guestId: number; name: string; seatNumber: number; familyId?: string | null; accessibility?: string }>
+    >();
+
+    publishedAssignments.forEach((a) => {
+      const g = guestById.get(a.guestId);
+      const list = grouped.get(a.tableId) ?? [];
+      list.push({
+        guestId: a.guestId,
+        name: a.guestName || g?.name || `Guest #${a.guestId}`,
+        seatNumber: a.seatNumber,
+        familyId: a.familyId ?? g?.familyId,
+        accessibility: a.accessibility ?? g?.accessibility,
+      });
+      grouped.set(a.tableId, list);
+    });
+
+    const parseNum = (tid: string) => parseInt(tid.replace(/\D/g, ''), 10) || 0;
+    const q = tableQuery.trim().toLowerCase();
+
+    return Array.from(grouped.entries())
+      .sort((a, b) => parseNum(a[0]) - parseNum(b[0]))
+      .map(([tableId, members]) => {
+        const meta = venueTableById.get(tableId);
+        return {
+          tableId,
+          label: meta?.label || `Table ${parseNum(tableId) || tableId}`,
+          zone: meta?.zone || '',
+          capacity: meta?.capacity ?? 10,
+          members: [...members].sort((x, y) => x.seatNumber - y.seatNumber),
+        };
+      })
+      .filter((t) => {
+        if (selectedTableId && t.tableId !== selectedTableId) return false;
+        if (!q) return true;
+        return (
+          t.label.toLowerCase().includes(q) ||
+          t.tableId.toLowerCase().includes(q) ||
+          t.members.some(
+            (m) =>
+              m.name.toLowerCase().includes(q) ||
+              (m.familyId ?? '').toLowerCase().includes(q)
+          )
+        );
+      });
+  }, [guests, publishedAssignments, selectedTableId, tableQuery, venue.tables]);
 
   // Add guest form
   const [gName, setGName] = useState('');
@@ -287,9 +354,8 @@ export function FamilyPortalPage() {
           </div>
         </div>
 
-        {/* Row 2: Guests & Seating Preview */}
-        <div className="sf-grid-main-side">
-          <div className="sf-card">
+        {/* Row 2: Guests Lookup */}
+        <div className="sf-card">
             <div
               style={{
                 display: 'flex',
@@ -353,8 +419,8 @@ export function FamilyPortalPage() {
                         </span>
                       </td>
                       <td>
-                        {wedding.seatingPublished && g.tableId
-                          ? `Table ${g.tableId}`
+                        {isPublished
+                          ? publishedTableByGuestId.get(g.id) || (g.tableId ? `Table ${g.tableId}` : '—')
                           : '—'}
                       </td>
                     </tr>
@@ -364,35 +430,178 @@ export function FamilyPortalPage() {
             </div>
           </div>
 
-          <div className="sf-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <h2 style={{ fontSize: 21, color: 'var(--plum)' }}>Seating preview</h2>
-            {wedding.seatingPublished ? (
-              <>
-                <Venue3D
-                  venue={venue}
-                  assignments={assignments}
-                  selectedTableId={selectedTableId}
-                  onTableSelect={setSelectedTableId}
-                  compact
-                  hint="Interactive seating preview will appear here once Person 1’s Venue3D component is connected."
-                />
-                <div className="sf-muted" style={{ fontSize: 12 }}>
-                  Shared by {wedding.plannerName.split(' ')[0]} · final plan {wedding.publishedAt || 'ready'}
-                  {selectedTableId && (
-                    <span style={{ marginLeft: 8, fontWeight: 600, color: 'var(--burgundy)' }}>
-                      Viewing {selectedTableId}
-                    </span>
-                  )}
+        {/* Row 3: Table-by-table published seating directory */}
+        {isPublished ? (
+          <div className="sf-card" style={{ marginTop: 22 }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                flexWrap: 'wrap',
+                marginBottom: 16,
+              }}
+            >
+              <div>
+                <h2 style={{ fontSize: 22, color: 'var(--plum)' }}>Who is seated where</h2>
+                <p className="sf-muted" style={{ fontSize: 12.5, marginTop: 2 }}>
+                  {publishedAssignments.length} guests assigned across tables
+                  {selectedTableId ? ` · Filtered to ${selectedTableId}` : ''}
+                </p>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                {selectedTableId && (
+                  <button
+                    type="button"
+                    className="sf-btn sf-btn--secondary sf-btn--sm"
+                    onClick={() => setSelectedTableId(null)}
+                  >
+                    Show all tables
+                  </button>
+                )}
+                <div style={{ position: 'relative', minWidth: 220 }}>
+                  <Search
+                    size={14}
+                    color="#9A8B8E"
+                    style={{
+                      position: 'absolute',
+                      left: 11,
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                    }}
+                  />
+                  <input
+                    className="sf-input"
+                    style={{ paddingLeft: 32, paddingBlock: 7, fontSize: 12.5 }}
+                    placeholder="Filter by table or guest..."
+                    value={tableQuery}
+                    onChange={(e) => setTableQuery(e.target.value)}
+                  />
                 </div>
-              </>
+              </div>
+            </div>
+
+            {publishedTables.length === 0 ? (
+              <div className="sf-empty" style={{ padding: '24px 12px', fontSize: 13 }}>
+                No tables match your filter.
+              </div>
             ) : (
-              <div className="sf-empty" style={{ padding: '36px 12px', background: 'var(--ivory)', borderRadius: 14 }}>
-                Your planner has not published the seating chart yet. You will see it here once
-                finalized.
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))',
+                  gap: 14,
+                }}
+              >
+                {publishedTables.map((tbl) => (
+                  <div
+                    key={tbl.tableId}
+                    onClick={() =>
+                      setSelectedTableId((curr) => (curr === tbl.tableId ? null : tbl.tableId))
+                    }
+                    style={{
+                      background:
+                        selectedTableId === tbl.tableId ? '#FDF4E3' : 'var(--ivory)',
+                      border:
+                        selectedTableId === tbl.tableId
+                          ? '1.5px solid var(--orange)'
+                          : '1px solid var(--border)',
+                      borderRadius: 14,
+                      padding: '14px 16px',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 10,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        paddingBottom: 8,
+                        borderBottom: '1px solid var(--border-strong)',
+                      }}
+                    >
+                      <div>
+                        <div
+                          style={{
+                            fontFamily: 'var(--font-serif)',
+                            fontSize: 17,
+                            fontWeight: 700,
+                            color: 'var(--burgundy)',
+                          }}
+                        >
+                          {tbl.label}
+                        </div>
+                        {tbl.zone && (
+                          <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                            {tbl.zone}
+                          </div>
+                        )}
+                      </div>
+                      <span className="sf-badge sf-badge--neutral">
+                        {tbl.members.length}/{tbl.capacity}
+                      </span>
+                    </div>
+
+                    <ul
+                      style={{
+                        listStyle: 'none',
+                        margin: 0,
+                        padding: 0,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 5,
+                        fontSize: 12.5,
+                      }}
+                    >
+                      {tbl.members.map((m) => (
+                        <li
+                          key={`${tbl.tableId}-${m.guestId}-${m.seatNumber}`}
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: 8,
+                          }}
+                        >
+                          <span>
+                            <strong style={{ color: 'var(--plum)', fontSize: 11.5 }}>
+                              S{m.seatNumber}
+                            </strong>{' '}
+                            {m.name}
+                          </span>
+                          {m.accessibility && m.accessibility !== 'none' && (
+                            <span
+                              style={{
+                                fontSize: 10,
+                                fontWeight: 600,
+                                color: 'var(--burgundy)',
+                              }}
+                            >
+                              {m.accessibility}
+                            </span>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
               </div>
             )}
           </div>
-        </div>
+        ) : (
+          <div className="sf-card" style={{ marginTop: 22 }}>
+            <h2 style={{ fontSize: 21, color: 'var(--plum)', marginBottom: 10 }}>Seating chart</h2>
+            <div className="sf-empty" style={{ padding: '30px 16px', background: 'var(--ivory)', borderRadius: 14 }}>
+              Your planner has not published the seating chart yet. Once published, every table and
+              guest assignment will appear here.
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Add Guest Modal */}

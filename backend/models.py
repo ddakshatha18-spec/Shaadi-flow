@@ -42,3 +42,14 @@ class GuestConstraint(Base):
     guest_id = Column(Integer, ForeignKey("guests.id"), nullable=False, index=True)
     target_guest_id = Column(Integer, ForeignKey("guests.id"), nullable=False, index=True)
     type = Column(String, nullable=False, default="must_separate")
+
+
+class PublishedPlan(Base):
+    __tablename__ = "published_plans"
+
+    id = Column(Integer, primary_key=True, index=True)
+    wedding_code = Column(String, unique=True, nullable=False, index=True)
+    planner_name = Column(String, nullable=True)
+    optimization_run = Column(Integer, nullable=True)
+    assignments_json = Column(Text, nullable=False, default="[]")
+    published_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

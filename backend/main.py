@@ -1,3 +1,4 @@
+import json
 from typing import Any, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query
@@ -8,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from auth import verify_cognito_token
 from database import Base, engine, get_db
-from models import Guest, GuestConstraint, SeatingAssignment
+from models import Guest, GuestConstraint, PublishedPlan, SeatingAssignment
 from optimizer_bridge import call_add_rsvp, call_optimize_seating
 from schemas import (
     AssignmentOut,
@@ -20,6 +21,9 @@ from schemas import (
     LateRSVPRequest,
     OptimizeRequest,
     OptimizeResponse,
+    PublishedAssignmentItem,
+    PublishedSeatingOut,
+    PublishSeatingRequest,
 )
 
 
@@ -423,6 +427,99 @@ def seating_stats(db: Session = Depends(get_db)) -> Dict[str, int]:
         "seated": seated,
         "pending_rsvp": pending,
     }
+
+
+@app.post("/seating/publish", response_model=PublishedSeatingOut, tags=["Seating"])
+def publish_seating_plan(
+    payload: PublishSeatingRequest,
+    db: Session = Depends(get_db),
+    user: Dict[str, Any] = Depends(verify_cognito_token),
+) -> PublishedSeatingOut:
+    """Publish a seating plan snapshot for a wedding so the Family Portal can view it."""
+    code = payload.wedding_code.strip().upper()
+    if payload.assignments is not None:
+        items = [item.model_dump() for item in payload.assignments]
+    else:
+        guests = (
+            db.query(Guest)
+            .filter(Guest.table_id.isnot(None))
+            .order_by(Guest.table_id, Guest.seat_number, Guest.id)
+            .all()
+        )
+        items = [
+            {
+                "guest_id": g.id,
+                "name": g.name,
+                "table_id": str(g.table_id),
+                "seat_number": g.seat_number or 1,
+                "family_id": g.family_id,
+                "accessibility": g.accessibility or "none",
+            }
+            for g in guests
+        ]
+
+    record = db.query(PublishedPlan).filter(PublishedPlan.wedding_code == code).first()
+    if record is None:
+        record = PublishedPlan(
+            wedding_code=code,
+            planner_name=payload.planner_name,
+            optimization_run=payload.optimization_run,
+            assignments_json=json.dumps(items),
+        )
+        db.add(record)
+    else:
+        record.planner_name = payload.planner_name or record.planner_name
+        record.optimization_run = payload.optimization_run
+        record.assignments_json = json.dumps(items)
+
+    try:
+        db.commit()
+        db.refresh(record)
+    except Exception:
+        db.rollback()
+        raise
+
+    return PublishedSeatingOut(
+        wedding_code=record.wedding_code,
+        published=True,
+        published_at=record.published_at,
+        planner_name=record.planner_name,
+        optimization_run=record.optimization_run,
+        assignments=[PublishedAssignmentItem(**item) for item in items],
+    )
+
+
+@app.get("/seating/published", response_model=PublishedSeatingOut, tags=["Seating"])
+def get_published_seating(
+    wedding_code: str = Query(default="AM-27DEC-400", min_length=1),
+    db: Session = Depends(get_db),
+) -> PublishedSeatingOut:
+    """
+    Read-only Family Portal endpoint gated by wedding_code.
+    Intentionally does NOT require a planner Cognito token so families never hit 403 Forbidden.
+    """
+    code = wedding_code.strip().upper()
+    record = db.query(PublishedPlan).filter(PublishedPlan.wedding_code == code).first()
+    if record is None:
+        return PublishedSeatingOut(
+            wedding_code=code,
+            published=False,
+            assignments=[],
+        )
+
+    try:
+        raw_items = json.loads(record.assignments_json or "[]")
+    except ValueError:
+        raw_items = []
+
+    return PublishedSeatingOut(
+        wedding_code=record.wedding_code,
+        published=True,
+        published_at=record.published_at,
+        planner_name=record.planner_name,
+        optimization_run=record.optimization_run,
+        assignments=[PublishedAssignmentItem(**item) for item in raw_items],
+    )
 
 
 @app.post(

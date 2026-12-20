@@ -116,3 +116,28 @@ class GuestConstraintOut(BaseModel):
     type: str
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class PublishedAssignmentItem(BaseModel):
+    guest_id: int
+    name: Optional[str] = None
+    table_id: str
+    seat_number: int = 1
+    family_id: Optional[str] = None
+    accessibility: Optional[str] = "none"
+
+
+class PublishSeatingRequest(BaseModel):
+    wedding_code: str = Field(default="AM-27DEC-400", min_length=1)
+    planner_name: Optional[str] = None
+    optimization_run: Optional[int] = None
+    assignments: Optional[List[PublishedAssignmentItem]] = None
+
+
+class PublishedSeatingOut(BaseModel):
+    wedding_code: str
+    published: bool
+    published_at: Optional[datetime] = None
+    planner_name: Optional[str] = None
+    optimization_run: Optional[int] = None
+    assignments: List[PublishedAssignmentItem] = Field(default_factory=list)

@@ -36,9 +36,11 @@ import {
 } from '../api/guestsApi';
 import {
   checkBackendHealth,
+  fetchPublishedSeating,
   fetchSeatingAssignments,
   fetchSeatingStats,
   formatTableId,
+  publishSeatingPlan,
   runBackendOptimize,
   submitBackendLateRsvp,
 } from '../api/seatingApi';
@@ -66,6 +68,33 @@ export interface LateRsvpBatchSummary {
   diagnostics: string[];
   status: OptimizerResult['status'];
   movedTableIds: string[];
+}
+
+export interface PublishedPlanSnapshot {
+  weddingCode: string;
+  publishedAt: string;
+  plannerName: string;
+  optimizationRun: number | null;
+  assignments: SeatingAssignment[];
+}
+
+const PUBLISHED_PLANS_KEY = 'shaadiflow_published_plans_v1';
+
+function readStoredPublishedPlans(): Record<string, PublishedPlanSnapshot> {
+  try {
+    const raw = window.localStorage.getItem(PUBLISHED_PLANS_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, PublishedPlanSnapshot>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeStoredPublishedPlans(plans: Record<string, PublishedPlanSnapshot>): void {
+  try {
+    window.localStorage.setItem(PUBLISHED_PLANS_KEY, JSON.stringify(plans));
+  } catch {
+    // Ignore storage quota errors
+  }
 }
 
 interface AppContextValue {
@@ -123,6 +152,8 @@ interface AppContextValue {
   addMockGuest: (guest: Omit<Guest, 'id' | 'createdAt' | 'source'>) => void;
   importMockGuests: (rows: Array<Omit<Guest, 'id' | 'createdAt' | 'source'>>) => void;
   publishWeddingSeating: (weddingId: string) => void;
+  getPublishedPlan: (weddingCode: string) => PublishedPlanSnapshot | null;
+  loadPublishedPlan: (weddingCode: string) => Promise<PublishedPlanSnapshot | null>;
   toggleFamilyTodo: (todoId: string) => void;
   addFamilyTodo: (label: string) => void;
   addTeamMember: (member: Omit<TeamMember, 'id'>) => void;
@@ -165,6 +196,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [venues, setVenues] = useState<Venue[]>(INITIAL_VENUES);
   const [guests, setGuests] = useState<Guest[]>(MOCK_GUESTS_SEED);
   const [customAssignments, setCustomAssignments] = useState<SeatingAssignment[] | null>(null);
+  const [publishedPlans, setPublishedPlans] = useState<Record<string, PublishedPlanSnapshot>>(
+    () => readStoredPublishedPlans()
+  );
   const [activities, setActivities] = useState<ActivityItem[]>(INITIAL_ACTIVITIES);
   const [team, setTeam] = useState<TeamMember[]>(INITIAL_TEAM);
   const [familyTodos, setFamilyTodos] = useState<FamilyTodo[]>(INITIAL_FAMILY_TODOS);
@@ -323,20 +357,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const seated = guests.filter((g) => g.tableId !== null).length;
     const checkedIn = guests.filter((g) => g.checkedIn).length;
 
-    return rawWeddings.map((w, idx) =>
-      idx === 0
-        ? {
-            ...w,
-            guestCount: total,
-            confirmedCount: confirmed,
-            pendingCount: pending,
-            declinedCount: declined,
-            seatedCount: seated,
-            checkedInCount: checkedIn,
-          }
-        : w
-    );
-  }, [rawWeddings, guests]);
+    return rawWeddings.map((w, idx) => {
+      const pub = publishedPlans[w.code.toUpperCase()];
+      const base =
+        idx === 0
+          ? {
+              ...w,
+              guestCount: total,
+              confirmedCount: confirmed,
+              pendingCount: pending,
+              declinedCount: declined,
+              seatedCount: seated,
+              checkedInCount: checkedIn,
+            }
+          : w;
+      if (!pub) return base;
+      return {
+        ...base,
+        seatingPublished: true,
+        publishedAt: pub.publishedAt,
+        status: 'Published' as const,
+      };
+    });
+  }, [rawWeddings, guests, publishedPlans]);
 
   const login = useCallback((email: string, role: UserRole, weddingCode?: string) => {
     const next = authService.login({ email, role, weddingCode });
@@ -916,17 +959,100 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const publishWeddingSeating = useCallback(
     (weddingId: string) => {
+      const target = rawWeddings.find((w) => w.id === weddingId) ?? rawWeddings[0];
+      const code = target.code.toUpperCase();
+      const publishedAt = new Date().toLocaleDateString('en-IN', {
+        day: 'numeric',
+        month: 'short',
+      });
+      const snapshot: PublishedPlanSnapshot = {
+        weddingCode: code,
+        publishedAt,
+        plannerName: user?.name || target.plannerName,
+        optimizationRun: optimizerResult?.optimization_run ?? null,
+        assignments,
+      };
+
+      setPublishedPlans((prev) => {
+        const next = { ...prev, [code]: snapshot };
+        writeStoredPublishedPlans(next);
+        return next;
+      });
       setRawWeddings((prev) =>
         prev.map((w) =>
           w.id === weddingId
-            ? { ...w, seatingPublished: true, publishedAt: 'Today', status: 'Published' }
+            ? { ...w, seatingPublished: true, publishedAt, status: 'Published' }
             : w
         )
       );
+
+      if (backendOnline && oidcAuth.user?.access_token) {
+        void publishSeatingPlan({
+          weddingCode: code,
+          plannerName: snapshot.plannerName,
+          optimizationRun: snapshot.optimizationRun,
+          assignments: snapshot.assignments,
+        }).catch(() => {
+          // Local snapshot already saved so Family Portal works seamlessly on this device
+        });
+      }
+
       logActivity('Published seating plan to the family portal', weddingId);
       pushToast('Seating plan published to the family');
     },
-    [logActivity, pushToast]
+    [
+      assignments,
+      backendOnline,
+      logActivity,
+      oidcAuth.user?.access_token,
+      optimizerResult?.optimization_run,
+      pushToast,
+      rawWeddings,
+      user?.name,
+    ]
+  );
+
+  const getPublishedPlan = useCallback(
+    (weddingCode: string): PublishedPlanSnapshot | null => {
+      return publishedPlans[weddingCode.toUpperCase()] ?? null;
+    },
+    [publishedPlans]
+  );
+
+  const loadPublishedPlan = useCallback(
+    async (weddingCode: string): Promise<PublishedPlanSnapshot | null> => {
+      const code = weddingCode.toUpperCase();
+      if (backendOnline) {
+        try {
+          const res = await fetchPublishedSeating(code);
+          if (res.published && res.assignments.length > 0) {
+            const formattedDate = res.publishedAt
+              ? new Date(res.publishedAt).toLocaleDateString('en-IN', {
+                  day: 'numeric',
+                  month: 'short',
+                })
+              : 'Today';
+            const snap: PublishedPlanSnapshot = {
+              weddingCode: code,
+              publishedAt: formattedDate,
+              plannerName: res.plannerName || 'Priya Sharma',
+              optimizationRun: res.optimizationRun,
+              assignments: res.assignments,
+            };
+            setPublishedPlans((prev) => {
+              const next = { ...prev, [code]: snap };
+              writeStoredPublishedPlans(next);
+              return next;
+            });
+            return snap;
+          }
+        } catch {
+          // Fall back cleanly to locally stored published snapshot
+        }
+      }
+      return readStoredPublishedPlans()[code] ?? null;
+    },
+    [backendOnline]
   );
 
   const toggleFamilyTodo = useCallback((todoId: string) => {
@@ -985,6 +1111,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     addMockGuest,
     importMockGuests,
     publishWeddingSeating,
+    getPublishedPlan,
+    loadPublishedPlan,
     toggleFamilyTodo,
     addFamilyTodo,
     addTeamMember,

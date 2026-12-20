@@ -157,3 +157,80 @@ export async function submitBackendLateRsvp(
   });
   return normalizeOptimizeResponse(res);
 }
+
+export interface BackendPublishedSeatingResponse {
+  wedding_code: string;
+  published: boolean;
+  published_at: string | null;
+  planner_name: string | null;
+  optimization_run: number | null;
+  assignments: BackendSeatingItem[];
+}
+
+/** Direct FastAPI endpoint: POST /seating/publish (requires planner Bearer token) */
+export async function publishSeatingPlan(params: {
+  weddingCode: string;
+  plannerName?: string;
+  optimizationRun?: number | null;
+  assignments: SeatingAssignment[];
+}): Promise<BackendPublishedSeatingResponse> {
+  return apiRequest<BackendPublishedSeatingResponse>('/seating/publish', {
+    method: 'POST',
+    body: JSON.stringify({
+      wedding_code: params.weddingCode,
+      planner_name: params.plannerName ?? null,
+      optimization_run: params.optimizationRun ?? null,
+      assignments: params.assignments.map((a) => ({
+        guest_id: a.guestId,
+        name: a.guestName ?? null,
+        table_id: a.tableId,
+        seat_number: a.seatNumber,
+        family_id: a.familyId ?? null,
+        accessibility: a.accessibility ?? 'none',
+      })),
+    }),
+  });
+}
+
+/**
+ * Direct FastAPI endpoint: GET /seating/published?wedding_code=...
+ * Public/wedding-code read-only endpoint so Family Portal never hits 403 Forbidden.
+ */
+export async function fetchPublishedSeating(
+  weddingCode: string
+): Promise<{
+  weddingCode: string;
+  published: boolean;
+  publishedAt: string | null;
+  plannerName: string | null;
+  optimizationRun: number | null;
+  assignments: SeatingAssignment[];
+}> {
+  const qs = new URLSearchParams({ wedding_code: weddingCode });
+  const res = await apiRequest<BackendPublishedSeatingResponse>(
+    `/seating/published?${qs.toString()}`
+  );
+  return {
+    weddingCode: res.wedding_code,
+    published: res.published,
+    publishedAt: res.published_at,
+    plannerName: res.planner_name,
+    optimizationRun: res.optimization_run,
+    assignments: res.assignments.map((item) => {
+      const accessibility: AccessibilityNeed =
+        item.accessibility === 'wheelchair' ||
+        item.accessibility === 'hearing' ||
+        item.accessibility === 'vision'
+          ? item.accessibility
+          : 'none';
+      return {
+        guestId: item.guest_id,
+        tableId: formatTableId(item.table_id),
+        seatNumber: item.seat_number ?? 1,
+        guestName: item.name,
+        familyId: item.family_id,
+        accessibility,
+      };
+    }),
+  };
+}
