@@ -36,3 +36,12 @@ class SeatingAssignment(Base):
     seat_number = Column(Integer)
     optimization_run = Column(Integer, default=1)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+class GuestConstraint(Base):
+    __tablename__ = "guest_constraints"
+
+    id = Column(Integer, primary_key=True, index=True)
+    guest_id = Column(Integer, ForeignKey("guests.id"), nullable=False, index=True)
+    target_guest_id = Column(Integer, ForeignKey("guests.id"), nullable=False, index=True)
+    type = Column(String, default="must_separate")  # currently only must_separate
+    created_at = Column(DateTime(timezone=True), server_default=func.now())

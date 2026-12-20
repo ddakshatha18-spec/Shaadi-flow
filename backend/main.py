@@ -1,3 +1,4 @@
+
 from fastapi import FastAPI, Depends, HTTPException, status, Query
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
@@ -13,6 +14,7 @@ from schemas import (
 )
 from guest_generator import generate_guests
 from optimizer_bridge import call_optimize_seating, call_add_rsvp
+from auth import verify_cognito_token
 
 Base.metadata.create_all(bind=engine)
 
@@ -20,7 +22,7 @@ app = FastAPI(title="HICC Smart Seating API", version="1.1.0")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=["http://localhost:5173"],   # ← explicit, not "*"
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -28,6 +30,7 @@ app.add_middleware(
 
 # ---------- Existing Guest / RSVP / Check-in endpoints remain unchanged ----------
 # (keep all your previous endpoints exactly as they are)
+
 
 # ---------- Helper: convert DB guest → optimizer format ----------
 def guest_to_optimizer(g: Guest) -> dict:
@@ -49,13 +52,16 @@ def guest_to_optimizer(g: Guest) -> dict:
 
 
 def get_next_optimization_run(db: Session) -> int:
-    last = db.query(SeatingAssignment).order_by(SeatingAssignment.optimization_run.desc()).first()
+    last = db.query(SeatingAssignment).order_by(
+        SeatingAssignment.optimization_run.desc()
+    ).first()
+
     return (last.optimization_run + 1) if last else 1
 
 
 def persist_assignments(db: Session, result: dict, run_id: int):
     """Save optimizer assignments into seating_assignments + update guests."""
-    # Clear previous assignments for this run style (or keep history)
+
     for asg in result.get("assignments", []):
         guest_id = int(asg.get("guest_id") or asg.get("guestId"))
         table_id = str(asg.get("table_id") or asg.get("tableId"))
@@ -75,20 +81,31 @@ def persist_assignments(db: Session, result: dict, run_id: int):
             optimization_run=run_id
         )
         db.add(record)
+
     db.commit()
 
 
-# ---------- MAIN OPTIMIZE ENDPOINT ----------
+# ---------- MAIN OPTIMIZE ENDPOINT (COGNITO PROTECTED) ----------
 @app.post("/optimize", response_model=OptimizeResponse, tags=["Optimizer"])
-def run_optimization(payload: OptimizeRequest, db: Session = Depends(get_db)):
+def run_optimization(
+    payload: OptimizeRequest,
+    db: Session = Depends(get_db),
+    user=Depends(verify_cognito_token)
+):
     # 1. Get confirmed guests
-    confirmed = db.query(Guest).filter(Guest.rsvp_status == "confirmed").all()
+    confirmed = db.query(Guest).filter(
+        Guest.rsvp_status == "confirmed"
+    ).all()
+
     if not confirmed:
-        raise HTTPException(status_code=400, detail="No confirmed guests to seat")
+        raise HTTPException(
+            status_code=400,
+            detail="No confirmed guests to seat"
+        )
 
     guests_payload = [guest_to_optimizer(g) for g in confirmed]
 
-    # 2. Tables come from request (Person 1 / frontend will supply)
+    # 2. Tables come from request
     tables_payload = [t.model_dump() for t in payload.tables]
 
     # 3. Call Person 2 optimizer
@@ -96,7 +113,7 @@ def run_optimization(payload: OptimizeRequest, db: Session = Depends(get_db)):
 
     # 4. Persist
     run_id = get_next_optimization_run(db)
-    # Inject optimization_run into each assignment
+
     for a in result.get("assignments", []):
         a["optimization_run"] = run_id
 
@@ -104,13 +121,16 @@ def run_optimization(payload: OptimizeRequest, db: Session = Depends(get_db)):
 
     # 5. Normalize response
     assignments = []
+
     for a in result.get("assignments", []):
-        assignments.append(AssignmentOut(
-            guest_id=str(a.get("guest_id") or a.get("guestId")),
-            table_id=str(a.get("table_id") or a.get("tableId")),
-            seat_number=int(a.get("seat_number") or a.get("seatNumber")),
-            optimization_run=run_id
-        ))
+        assignments.append(
+            AssignmentOut(
+                guest_id=str(a.get("guest_id") or a.get("guestId")),
+                table_id=str(a.get("table_id") or a.get("tableId")),
+                seat_number=int(a.get("seat_number") or a.get("seatNumber")),
+                optimization_run=run_id
+            )
+        )
 
     return OptimizeResponse(
         status=result.get("status", "UNKNOWN"),
@@ -125,7 +145,10 @@ def run_optimization(payload: OptimizeRequest, db: Session = Depends(get_db)):
 
 # ---------- LATE RSVP + RE-OPTIMIZE ----------
 @app.post("/guests/late-rsvp", response_model=OptimizeResponse, tags=["RSVP"])
-def late_rsvp(payload: LateRSVPRequest, db: Session = Depends(get_db)):
+def late_rsvp(
+    payload: LateRSVPRequest,
+    db: Session = Depends(get_db)
+):
     # 1. Create the new guest as confirmed
     new_guest = Guest(
         name=payload.name,
@@ -139,17 +162,24 @@ def late_rsvp(payload: LateRSVPRequest, db: Session = Depends(get_db)):
         rsvp_status="confirmed",
         checked_in=False
     )
+
     db.add(new_guest)
     db.commit()
     db.refresh(new_guest)
 
     # 2. Prepare data for add_rsvp
-    all_confirmed = db.query(Guest).filter(Guest.rsvp_status == "confirmed").all()
+    all_confirmed = db.query(Guest).filter(
+        Guest.rsvp_status == "confirmed"
+    ).all()
+
     guests_payload = [guest_to_optimizer(g) for g in all_confirmed]
     tables_payload = [t.model_dump() for t in payload.tables]
 
     # Previous assignments
-    prev_asgs = db.query(SeatingAssignment).order_by(SeatingAssignment.optimization_run.desc()).limit(500).all()
+    prev_asgs = db.query(SeatingAssignment).order_by(
+        SeatingAssignment.optimization_run.desc()
+    ).limit(500).all()
+
     previous_assignments = [
         {
             "guest_id": str(a.guest_id),
@@ -163,23 +193,32 @@ def late_rsvp(payload: LateRSVPRequest, db: Session = Depends(get_db)):
     new_guest_dict = guest_to_optimizer(new_guest)
 
     # 3. Call Person 2's add_rsvp
-    result = call_add_rsvp(new_guest_dict, guests_payload, tables_payload, previous_assignments)
+    result = call_add_rsvp(
+        new_guest_dict,
+        guests_payload,
+        tables_payload,
+        previous_assignments
+    )
 
     # 4. Persist new run
     run_id = get_next_optimization_run(db)
+
     for a in result.get("assignments", []):
         a["optimization_run"] = run_id
 
     persist_assignments(db, result, run_id)
 
     assignments = []
+
     for a in result.get("assignments", []):
-        assignments.append(AssignmentOut(
-            guest_id=str(a.get("guest_id") or a.get("guestId")),
-            table_id=str(a.get("table_id") or a.get("tableId")),
-            seat_number=int(a.get("seat_number") or a.get("seatNumber")),
-            optimization_run=run_id
-        ))
+        assignments.append(
+            AssignmentOut(
+                guest_id=str(a.get("guest_id") or a.get("guestId")),
+                table_id=str(a.get("table_id") or a.get("tableId")),
+                seat_number=int(a.get("seat_number") or a.get("seatNumber")),
+                optimization_run=run_id
+            )
+        )
 
     return OptimizeResponse(
         status=result.get("status", "UNKNOWN"),
@@ -190,3 +229,43 @@ def late_rsvp(payload: LateRSVPRequest, db: Session = Depends(get_db)):
         excluded_guest_ids=result.get("excluded_guest_ids", []),
         message=f"Late RSVP for {new_guest.name} processed and seating updated"
     )
+# ---------- Constraints ----------
+@app.get("/guests/constraints", response_model=List[GuestConstraintOut], tags=["Constraints"])
+def list_constraints(db: Session = Depends(get_db)):
+    return db.query(GuestConstraint).all()
+
+
+@app.post("/guests/constraints", response_model=GuestConstraintOut, tags=["Constraints"])
+def create_constraint(payload: GuestConstraintCreate, db: Session = Depends(get_db)):
+    if payload.guest_id == payload.target_guest_id:
+        raise HTTPException(400, "Cannot separate a guest from themselves")
+
+    constraint = GuestConstraint(
+        guest_id=payload.guest_id,
+        target_guest_id=payload.target_guest_id,
+        type=payload.type
+    )
+    db.add(constraint)
+    db.commit()
+    db.refresh(constraint)
+    return constraint
+
+
+@app.delete("/guests/constraints/{constraint_id}", tags=["Constraints"])
+def delete_constraint(constraint_id: int, db: Session = Depends(get_db)):
+    constraint = db.query(GuestConstraint).filter(GuestConstraint.id == constraint_id).first()
+    if not constraint:
+        raise HTTPException(404, "Constraint not found")
+    db.delete(constraint)
+    db.commit()
+    return {"message": "Constraint deleted"}
+
+
+# ---------- Create single guest ----------
+@app.post("/guests", response_model=GuestOut, tags=["Guests"])
+def create_guest(payload: GuestCreate, db: Session = Depends(get_db)):
+    guest = Guest(**payload.model_dump())
+    db.add(guest)
+    db.commit()
+    db.refresh(guest)
+    return guest

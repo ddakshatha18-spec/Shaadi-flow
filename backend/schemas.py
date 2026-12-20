@@ -81,4 +81,23 @@ class LateRSVPRequest(BaseModel):
     accessibility: str = "none"
     comfort_pref: str = "any"
     dietary: str = "none"
-    tables: List[TableIn]          # needed so we can re-optimize
+    tables: List[TableIn] 
+
+class GuestConstraintCreate(BaseModel):
+    guest_id: int
+    target_guest_id: int
+    type: str = "must_separate"
+
+class GuestConstraintOut(BaseModel):
+    id: int
+    guest_id: int
+    target_guest_id: int
+    type: str
+
+    class Config:
+        from_attributes = True
+
+class OptimizeRequest(BaseModel):
+    tables: List[TableIn]
+    force_reoptimize: bool = False
+    time_limit_seconds: Optional[int] = 30          # ← new field             # needed so we can re-optimize
