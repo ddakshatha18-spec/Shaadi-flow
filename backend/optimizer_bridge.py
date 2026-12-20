@@ -1,54 +1,66 @@
 from typing import List, Dict, Any, Optional
-import importlib.util
-import sys
-from pathlib import Path
 
-def _load_solver():
-    """Try to import Person 2's optimizer module."""
-    possible_paths = [
-        Path(__file__).parent / "solver.py",
-        Path(__file__).parent / "optimizer.py",
-        Path(__file__).parent.parent / "optimizer" / "solver.py",
-        Path(__file__).parent.parent / "person2" / "solver.py",
-    ]
-    
-    for path in possible_paths:
-        if path.exists():
-            spec = importlib.util.spec_from_file_location("solver", path)
-            module = importlib.util.module_from_spec(spec)
-            sys.modules["solver"] = module
-            spec.loader.exec_module(module)
-            return module
-    return None
+try:
+    import optimizer as _optimizer
+except ImportError:
+    _optimizer = None
 
 
-solver = _load_solver()
+def call_optimize_seating(
+    guests: List[Dict[str, Any]],
+    tables: List[Dict[str, Any]],
+    existing_assignments: Optional[List[Dict[str, Any]]] = None,
+    time_limit_seconds: float = 60,
+    optimization_run: Optional[int] = None,
+) -> Dict[str, Any]:
+    if _optimizer is not None and hasattr(_optimizer, "optimize_seating"):
+        return _optimizer.optimize_seating(
+            guests,
+            tables,
+            existing_assignments=existing_assignments,
+            time_limit_seconds=time_limit_seconds,
+            optimization_run=optimization_run,
+        )
 
-
-def call_optimize_seating(guests: List[Dict], tables: List[Dict]) -> Dict[str, Any]:
-    if solver and hasattr(solver, "optimize_seating"):
-        return solver.optimize_seating(guests, tables)
-    
-    # Fallback mock (so frontend can still integrate)
     return {
-        "status": "FEASIBLE",
+        "status": "INVALID",
         "assignments": [],
-        "objective_score": 0.0,
+        "objective_score": None,
         "changes": [],
-        "diagnostics": ["Optimizer module not found – using placeholder"],
-        "excluded_guest_ids": []
+        "diagnostics": [
+            "Person 2 optimizer module (optimizer.py) could not be imported."
+        ],
+        "excluded_guest_ids": [],
+        "wall_time_seconds": 0.0,
     }
 
 
-def call_add_rsvp(new_guest: Dict, guests: List[Dict], tables: List[Dict], previous_assignments: List[Dict]) -> Dict[str, Any]:
-    if solver and hasattr(solver, "add_rsvp"):
-        return solver.add_rsvp(new_guest, guests, tables, previous_assignments)
-    
+def call_add_rsvp(
+    new_guest: Dict[str, Any],
+    existing_guests: List[Dict[str, Any]],
+    tables: List[Dict[str, Any]],
+    previous_assignments: Optional[List[Dict[str, Any]]] = None,
+    time_limit_seconds: float = 60,
+    optimization_run: Optional[int] = None,
+) -> Dict[str, Any]:
+    if _optimizer is not None and hasattr(_optimizer, "add_rsvp"):
+        return _optimizer.add_rsvp(
+            new_guest,
+            existing_guests,
+            tables,
+            previous_assignments or [],
+            time_limit_seconds=time_limit_seconds,
+            optimization_run=optimization_run,
+        )
+
     return {
-        "status": "FEASIBLE",
-        "assignments": previous_assignments,
-        "objective_score": 0.0,
+        "status": "INVALID",
+        "assignments": [],
+        "objective_score": None,
         "changes": [],
-        "diagnostics": ["add_rsvp not available – placeholder"],
-        "excluded_guest_ids": []
+        "diagnostics": [
+            "Person 2 add_rsvp function (optimizer.py) could not be imported."
+        ],
+        "excluded_guest_ids": [],
+        "wall_time_seconds": 0.0,
     }

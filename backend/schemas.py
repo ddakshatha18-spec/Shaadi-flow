@@ -1,6 +1,10 @@
-from pydantic import BaseModel, Field
-from typing import Optional, List, Any, Dict
 from datetime import datetime
+from typing import Any, List, Literal, Optional, Union
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+RsvpStatus = Literal["pending", "confirmed", "declined"]
 
 
 class GuestBase(BaseModel):
@@ -12,7 +16,7 @@ class GuestBase(BaseModel):
     accessibility: Optional[str] = "none"
     comfort_pref: Optional[str] = "any"
     dietary: Optional[str] = "none"
-    rsvp_status: Optional[str] = "pending"
+    rsvp_status: RsvpStatus = "pending"
     notes: Optional[str] = None
 
 
@@ -21,9 +25,17 @@ class GuestCreate(GuestBase):
 
 
 class GuestUpdate(BaseModel):
-    rsvp_status: Optional[str] = None
+    name: Optional[str] = None
+    email: Optional[str] = None
+    phone: Optional[str] = None
+    family_id: Optional[str] = None
+    age_group: Optional[str] = None
+    accessibility: Optional[str] = None
+    comfort_pref: Optional[str] = None
+    dietary: Optional[str] = None
+    rsvp_status: Optional[RsvpStatus] = None
     checked_in: Optional[bool] = None
-    table_id: Optional[int] = None
+    table_id: Optional[Union[str, int]] = None
     seat_number: Optional[int] = None
     notes: Optional[str] = None
 
@@ -31,28 +43,28 @@ class GuestUpdate(BaseModel):
 class GuestOut(GuestBase):
     id: int
     checked_in: bool
-    table_id: Optional[int] = None
+    table_id: Optional[Union[str, int]] = None
     seat_number: Optional[int] = None
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class TableIn(BaseModel):
     id: str
-    capacity: int
+    capacity: int = Field(..., ge=0)
     wheelchair_accessible: bool = False
     hearing_accessible: bool = False
     vision_accessible: bool = False
     comfortable: bool = False
-    zones: List[str] = []
+    zones: List[str] = Field(default_factory=list)
     draughty: bool = False
 
 
 class OptimizeRequest(BaseModel):
-    tables: List[TableIn] = Field(..., description="Venue tables from Person 1")
+    tables: List[TableIn]
     force_reoptimize: bool = False
+    time_limit_seconds: Optional[int] = Field(default=30, gt=0)
 
 
 class AssignmentOut(BaseModel):
@@ -62,13 +74,18 @@ class AssignmentOut(BaseModel):
     optimization_run: int
 
 
+SeatingAssignmentOut = AssignmentOut
+
+
 class OptimizeResponse(BaseModel):
     status: str
-    assignments: List[AssignmentOut]
-    objective_score: float
-    changes: List[Any] = []
-    diagnostics: List[Any] = []
-    excluded_guest_ids: List[str] = []
+    assignments: List[AssignmentOut] = Field(default_factory=list)
+    objective_score: Optional[float] = None
+    changes: List[Any] = Field(default_factory=list)
+    diagnostics: List[str] = Field(default_factory=list)
+    excluded_guest_ids: List[str] = Field(default_factory=list)
+    optimization_run: Optional[int] = None
+    wall_time_seconds: Optional[float] = None
     message: Optional[str] = None
 
 
@@ -81,12 +98,16 @@ class LateRSVPRequest(BaseModel):
     accessibility: str = "none"
     comfort_pref: str = "any"
     dietary: str = "none"
-    tables: List[TableIn] 
+    notes: Optional[str] = None
+    tables: List[TableIn]
+    time_limit_seconds: Optional[int] = Field(default=30, gt=0)
+
 
 class GuestConstraintCreate(BaseModel):
     guest_id: int
     target_guest_id: int
     type: str = "must_separate"
+
 
 class GuestConstraintOut(BaseModel):
     id: int
@@ -94,10 +115,4 @@ class GuestConstraintOut(BaseModel):
     target_guest_id: int
     type: str
 
-    class Config:
-        from_attributes = True
-
-class OptimizeRequest(BaseModel):
-    tables: List[TableIn]
-    force_reoptimize: bool = False
-    time_limit_seconds: Optional[int] = 30          # ← new field             # needed so we can re-optimize
+    model_config = ConfigDict(from_attributes=True)
